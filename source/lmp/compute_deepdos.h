@@ -8,6 +8,8 @@ ComputeStyle(deepdos, ComputeDeepdos)
 #ifndef LMP_COMPUTE_DEEPDOS_H
 #define LMP_COMPUTE_DEEPDOS_H
 
+#include <vector>
+
 #include "compute.h"
 #include "pair_deepmd.h"
 #ifdef DP_USE_CXX_API
@@ -45,6 +47,11 @@ class ComputeDeepdos : public Compute {
 
  private:
   enum DosMode { ATOM, TOTAL };
+
+  // Shared setup + DeepDOS forward pass used by both compute_peratom
+  // and compute_vector to avoid duplicated neighbor/coord/box logic.
+  void prepare_and_compute(std::vector<double>& dos,
+                           std::vector<double>& atom_dos);
 
   int nmax;
   DosMode mode;

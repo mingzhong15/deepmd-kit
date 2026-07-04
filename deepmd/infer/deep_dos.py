@@ -124,9 +124,16 @@ class DeepDOS(DeepEval):
             aparam=aparam,
             **kwargs,
         )
-        # energy = results["dos_redu"].reshape(nframes, self.get_numb_dos())
         atomic_energy = results["dos"].reshape(nframes, natoms, self.get_numb_dos())
-        # not same as dos_redu... why?
+        # NOTE: we deliberately use np.sum over the per-atom DOS rather than
+        # `results["dos_redu"]`. For the TensorFlow backend the `o_dos`
+        # graph node is `tf.reduce_sum(atom_dos, axis=0)` over the flattened
+        # [nframes * natoms] batch axis, so for nframes > 1 it returns a
+        # single [numb_dos] vector summed across ALL frames rather than a
+        # per-frame [nframes, numb_dos] array. Manually summing per frame
+        # here gives the correct per-frame DOS on every backend and stays
+        # consistent with the LAMMPS `compute deepdos` single-frame path
+        # (where the two formulations coincide).
         energy = np.sum(atomic_energy, axis=1)
 
         if atomic:

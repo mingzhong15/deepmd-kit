@@ -35,7 +35,8 @@ ComputeDeepdos::ComputeDeepdos(LAMMPS* lmp, int narg, char** arg)
     error->all(FLERR,
                "Compute deepdos does not support unit style lj. Please "
                "use other "
-               "unit styles like metal or real unit instead.");
+               "unit styles like metal or real unit instead. You may set it "
+               "by \"units metal\" or \"units real\"");
   }
 
   if (narg < 3) {
@@ -109,23 +110,16 @@ void ComputeDeepdos::init_list(int /*id*/, NeighList* ptr) {
   list = ptr;
 }
 
-/* ---------------------------------------------------------------------- */
+/* ----------------------------------------------------------------------
+   Common helper: build coord/box/type vectors, neighbor list, and run
+   DeepDOS inference. Output dos (global, may be empty when the model
+   does not provide it) and atom_dos (per-atom, size nall*numb_dos).
+   ---------------------------------------------------------------------- */
 
-void ComputeDeepdos::compute_peratom() {
-  invoked_peratom = update->ntimestep;
-
-  // grow local tensor array if necessary
-  if (atom->nmax > nmax) {
-    memory->destroy(dos_atom_array);
-    nmax = atom->nmax;
-    memory->create(dos_atom_array, nmax, size_peratom_cols,
-                   "deepdos:dos_atom_array");
-    array_atom = dos_atom_array;
-  }
-
+void ComputeDeepdos::prepare_and_compute(std::vector<VALUETYPE>& dos,
+                                         std::vector<VALUETYPE>& atom_dos) {
   double** x = atom->x;
   int* type = atom->type;
-  int* mask = atom->mask;
   int nlocal = atom->nlocal;
   int nghost = atom->nghost;
   int nall = nlocal + nghost;
@@ -133,18 +127,17 @@ void ComputeDeepdos::compute_peratom() {
   std::vector<VALUETYPE> dcoord(nall * 3, 0.);
   std::vector<VALUETYPE> dbox(9, 0);
   std::vector<int> dtype(nall);
-  // get type
   for (int ii = 0; ii < nall; ++ii) {
     dtype[ii] = type[ii] - 1;
   }
-  // get box
+  // get box (LAMMPS domain->h is in Angstrom, convert to model units)
   dbox[0] = domain->h[0] / dist_unit_cvt_factor;  // xx
   dbox[4] = domain->h[1] / dist_unit_cvt_factor;  // yy
   dbox[8] = domain->h[2] / dist_unit_cvt_factor;  // zz
   dbox[7] = domain->h[3] / dist_unit_cvt_factor;  // zy
   dbox[6] = domain->h[4] / dist_unit_cvt_factor;  // zx
   dbox[3] = domain->h[5] / dist_unit_cvt_factor;  // yx
-  // get coord
+  // get coord (shift to boxlo, convert to model units)
   for (int ii = 0; ii < nall; ++ii) {
     for (int dd = 0; dd < 3; ++dd) {
       dcoord[ii * 3 + dd] =
@@ -157,7 +150,10 @@ void ComputeDeepdos::compute_peratom() {
   deepmd_compat::InputNlist lmp_list(list->inum, list->ilist, list->numneigh,
                                      list->firstneigh);
   lmp_list.set_mask(NEIGHMASK);
-  // mapping (for GNN models that gather ghost features via the LAMMPS atom-map)
+  // mapping (for GNN models that gather ghost features via the LAMMPS
+  // atom-map). Currently only populated for single-proc runs; multi-proc
+  // GNN models should use a pair style that supplies a communication-aware
+  // neighbor list.
   std::vector<int> mapping_vec(nall, -1);
   if (comm->nprocs == 1 && atom->map_style != Atom::MAP_NONE) {
     for (int ii = 0; ii < nall; ++ii) {
@@ -166,20 +162,37 @@ void ComputeDeepdos::compute_peratom() {
   }
   lmp_list.set_mapping(mapping_vec.data());
 
-  // declare outputs
-  std::vector<VALUETYPE> dos, atom_dos;
-
   // compute DOS
   try {
     dd.compute(dos, atom_dos, dcoord, dtype, dbox, nghost, lmp_list);
   } catch (deepmd_compat::deepmd_exception& e) {
     error->one(FLERR, e.what());
   }
+}
 
-  // store the per-atom result in dos_atom_array
+/* ---------------------------------------------------------------------- */
+
+void ComputeDeepdos::compute_peratom() {
+  invoked_peratom = update->ntimestep;
+
+  // grow local per-atom array if necessary
+  if (atom->nmax > nmax) {
+    memory->destroy(dos_atom_array);
+    nmax = atom->nmax;
+    memory->create(dos_atom_array, nmax, size_peratom_cols,
+                   "deepdos:dos_atom_array");
+    array_atom = dos_atom_array;
+  }
+
+  int nlocal = atom->nlocal;
+  int* mask = atom->mask;
+
+  std::vector<VALUETYPE> dos, atom_dos;
+  prepare_and_compute(dos, atom_dos);
+
+  // store the per-atom result in dos_atom_array (zero out non-group atoms)
   for (int ii = 0; ii < nlocal; ++ii) {
-    bool ingroup = (mask[ii] & groupbit);
-    if (ingroup) {
+    if (mask[ii] & groupbit) {
       for (int jj = 0; jj < numb_dos; ++jj) {
         dos_atom_array[ii][jj] = atom_dos[ii * numb_dos + jj];
       }
@@ -194,82 +207,42 @@ void ComputeDeepdos::compute_peratom() {
 /* ---------------------------------------------------------------------- */
 
 void ComputeDeepdos::compute_vector() {
+  if (mode != TOTAL) {
+    error->all(FLERR,
+               "compute deepdos vector output requires 'total' mode");
+  }
   invoked_vector = update->ntimestep;
 
-  double** x = atom->x;
-  int* type = atom->type;
   int nlocal = atom->nlocal;
-  int nghost = atom->nghost;
-  int nall = nlocal + nghost;
-
-  std::vector<VALUETYPE> dcoord(nall * 3, 0.);
-  std::vector<VALUETYPE> dbox(9, 0);
-  std::vector<int> dtype(nall);
-  for (int ii = 0; ii < nall; ++ii) {
-    dtype[ii] = type[ii] - 1;
-  }
-  dbox[0] = domain->h[0] / dist_unit_cvt_factor;
-  dbox[4] = domain->h[1] / dist_unit_cvt_factor;
-  dbox[8] = domain->h[2] / dist_unit_cvt_factor;
-  dbox[7] = domain->h[3] / dist_unit_cvt_factor;
-  dbox[6] = domain->h[4] / dist_unit_cvt_factor;
-  dbox[3] = domain->h[5] / dist_unit_cvt_factor;
-  for (int ii = 0; ii < nall; ++ii) {
-    for (int dd = 0; dd < 3; ++dd) {
-      dcoord[ii * 3 + dd] =
-          (x[ii][dd] - domain->boxlo[dd]) / dist_unit_cvt_factor;
-    }
-  }
-
-  neighbor->build_one(list);
-  deepmd_compat::InputNlist lmp_list(list->inum, list->ilist, list->numneigh,
-                                     list->firstneigh);
-  lmp_list.set_mask(NEIGHMASK);
-  // mapping (for GNN models that gather ghost features via the LAMMPS atom-map)
-  std::vector<int> mapping_vec(nall, -1);
-  if (comm->nprocs == 1 && atom->map_style != Atom::MAP_NONE) {
-    for (int ii = 0; ii < nall; ++ii) {
-      mapping_vec[ii] = atom->map(atom->tag[ii]);
-    }
-  }
-  lmp_list.set_mapping(mapping_vec.data());
 
   std::vector<VALUETYPE> dos, atom_dos;
-  try {
-    dd.compute(dos, atom_dos, dcoord, dtype, dbox, nghost, lmp_list);
-  } catch (deepmd_compat::deepmd_exception& e) {
-    error->one(FLERR, e.what());
-  }
+  prepare_and_compute(dos, atom_dos);
 
-  // store the total dos result
-  if (dos.empty()) {
-    // model doesn't provide global dos; compute by summing atom_dos
-    double* new_dos_vector = nullptr;
-    memory->create(new_dos_vector, size_vector, "deepdos:dos_vector");
-    memory->destroy(dos_vector);
-    dos_vector = new_dos_vector;
-    for (int ii = 0; ii < numb_dos; ++ii) {
-      double sum = 0.0;
+  // Build the total DOS. The model's global `dos` only reflects this
+  // MPI rank's local atoms, so we always reduce across ranks. When the
+  // model does not provide a global `dos` (empty), fall back to summing
+  // `atom_dos` for the local atoms.
+  double* new_dos_vector = nullptr;
+  memory->create(new_dos_vector, size_vector, "deepdos:dos_vector");
+  memory->destroy(dos_vector);
+  dos_vector = new_dos_vector;
+  for (int ii = 0; ii < numb_dos; ++ii) {
+    double sum = 0.0;
+    if (!dos.empty()) {
+      sum = dos[ii];
+    } else {
       for (int jj = 0; jj < nlocal; ++jj) {
         sum += atom_dos[jj * numb_dos + ii];
       }
-      MPI_Allreduce(&sum, &dos_vector[ii], 1, MPI_DOUBLE, MPI_SUM, world);
     }
-  } else {
-    double* new_dos_vector = nullptr;
-    memory->create(new_dos_vector, size_vector, "deepdos:dos_vector");
-    memory->destroy(dos_vector);
-    dos_vector = new_dos_vector;
-    for (int ii = 0; ii < numb_dos; ++ii) {
-      dos_vector[ii] = dos[ii];
-    }
+    MPI_Allreduce(&sum, &dos_vector[ii], 1, MPI_DOUBLE, MPI_SUM, world);
   }
   vector = dos_vector;
 }
 
 /* ----------------------------------------------------------------------
    memory usage of local atom-based array
-------------------------------------------------------------------------- */
+ ------------------------------------------------------------------------- */
 
 double ComputeDeepdos::memory_usage() {
   double bytes = 0;

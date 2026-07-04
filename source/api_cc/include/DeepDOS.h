@@ -38,6 +38,11 @@ class DeepDOSBase {
                         const InputNlist& inlist) = 0;
 };
 
+// Backend selector (mirrors DeepPot / DeepTensor). The PyTorch backend
+// (DeepDOSPT) is the only one currently implemented; a TensorFlow backend
+// can be added later by wiring a new DeepDOSTF class into DeepDOS::init,
+// following the DeepPotTF / DeepTensorTF pattern. Call sites are agnostic
+// to the chosen backend.
 class DeepDOS {
  public:
   DeepDOS();
@@ -68,7 +73,9 @@ class DeepDOS {
 
  protected:
   bool inited;
-  std::shared_ptr<deepmd::DeepDOSBase> dos;
+  // Named `dd` (deepdos) to avoid clashing with the `dos` parameter of
+  // compute(). Mirrors `dp` (DeepPot) and `dt` (DeepTensor).
+  std::shared_ptr<deepmd::DeepDOSBase> dd;
 };
 
 }  // namespace deepmd

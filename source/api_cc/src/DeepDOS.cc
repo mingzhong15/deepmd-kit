@@ -34,12 +34,25 @@ void DeepDOS::init(const std::string& model,
   const DPBackend backend = get_backend(model);
   if (deepmd::DPBackend::PyTorch == backend) {
 #ifdef BUILD_PYTORCH
-    dos = std::make_shared<deepmd::DeepDOSPT>(model, gpu_rank, file_content);
+    dd = std::make_shared<deepmd::DeepDOSPT>(model, gpu_rank, file_content);
 #else
-    throw deepmd::deepmd_exception("PyTorch backend is not built.");
+    throw deepmd::deepmd_exception("PyTorch backend is not built");
 #endif
+  } else if (deepmd::DPBackend::TensorFlow == backend) {
+    // The TensorFlow C++ backend for DeepDOS is not yet implemented. The
+    // Python `deepmd.DeepDOS` interface fully supports TF frozen graphs
+    // (.pb); for LAMMPS / C++-API usage, export the model as TorchScript
+    // (dp --pt freeze) and use the PyTorch path above. Adding a TF
+    // backend later requires only a new DeepDOSTF class wired in here,
+    // mirroring DeepPotTF / DeepTensorTF.
+    throw deepmd::deepmd_exception(
+        "DeepDOS C++ API does not yet implement a TensorFlow backend. "
+        "Use the Python `deepmd.DeepDOS` interface for TF frozen graphs, "
+        "or export the model as TorchScript to use it from LAMMPS.");
   } else {
-    throw deepmd::deepmd_exception("Unknown file type");
+    throw deepmd::deepmd_exception(
+        "Unknown file type; the C++ DeepDOS API currently supports only "
+        "PyTorch (.pth) DOS models.");
   }
   inited = true;
 }
@@ -56,7 +69,7 @@ void DeepDOS::compute(std::vector<VALUETYPE>& dos,
                       const std::vector<VALUETYPE>& box,
                       const int nghost,
                       const InputNlist& inlist) {
-  this->dos->computew(dos, atom_dos, coord, atype, box, nghost, inlist);
+  dd->computew(dos, atom_dos, coord, atype, box, nghost, inlist);
 }
 
 template void DeepDOS::compute<double>(std::vector<double>& dos,
@@ -75,12 +88,12 @@ template void DeepDOS::compute<float>(std::vector<float>& dos,
                                       const int nghost,
                                       const InputNlist& inlist);
 
-double DeepDOS::cutoff() const { return dos->cutoff(); }
+double DeepDOS::cutoff() const { return dd->cutoff(); }
 
-int DeepDOS::numb_types() const { return dos->numb_types(); }
+int DeepDOS::numb_types() const { return dd->numb_types(); }
 
-int DeepDOS::numb_dos() const { return dos->numb_dos(); }
+int DeepDOS::numb_dos() const { return dd->numb_dos(); }
 
 void DeepDOS::get_type_map(std::string& type_map) {
-  dos->get_type_map(type_map);
+  dd->get_type_map(type_map);
 }
