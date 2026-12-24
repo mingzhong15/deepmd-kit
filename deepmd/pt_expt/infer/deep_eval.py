@@ -604,9 +604,21 @@ class DeepEval(DeepEvalBackend):
         # A package runs on the device it was compiled for: a package compiled
         # for the CPU on the CPU whether or not a CUDA device is visible. The
         # deserialized model below follows it.
-        package = torch._C._aoti.AOTIModelPackageLoader.load_metadata_from_package(
-            model_file, "model"
-        )
+        loader = torch._C._aoti.AOTIModelPackageLoader
+        if hasattr(loader, "load_metadata_from_package"):
+            package = loader.load_metadata_from_package(model_file, "model")
+        else:
+            # PyTorch 2.9 stores the same metadata in the wrapper sidecar.
+            with zipfile.ZipFile(model_file) as zf:
+                wrappers = [
+                    name
+                    for name in names
+                    if "/aotinductor/model/" in name
+                    and name.endswith("wrapper_metadata.json")
+                ]
+                if len(wrappers) != 1:
+                    raise ValueError(f"Ambiguous AOTI device metadata in {model_file}")
+                package = json.loads(zf.read(wrappers[0]))
         if package.get("AOTI_DEVICE_KEY") != "cuda":
             self._device = torch.device("cpu")
         elif self._device.type != "cuda":
@@ -1354,8 +1366,11 @@ class DeepEval(DeepEvalBackend):
         )
 
     def get_has_electronic_entropy(self) -> bool:
-        """Whether this eager checkpoint differentiates F with respect to T."""
-        return bool(getattr(self._dpmodel, "electronic_temperature", False))
+        """Whether the checkpoint or exported graph returns thermal outputs."""
+        return bool(
+            self.metadata.get("electronic_temperature", False)
+            or getattr(self._dpmodel, "electronic_temperature", False)
+        )
 
     def get_has_efield(self) -> bool:
         """Check if the model has efield."""

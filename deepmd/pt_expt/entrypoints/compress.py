@@ -279,7 +279,8 @@ def compress_model(
     # Only a measured distance is metadata; a model that never measured one
     # leaves the field out rather than carrying a placeholder.
     measured = {} if min_nbor_dist is None else {"min_nbor_dist": float(min_nbor_dist)}
-    if output.endswith(".pt2") and model_uses_graph_lower(model):
+    thermal_table = "thermal_radial_stride" in compressed_model_dict
+    if thermal_table or (output.endswith(".pt2") and model_uses_graph_lower(model)):
         log.info("Re-exporting compressed graph...")
         deserialize_to_file(
             output,
@@ -288,7 +289,8 @@ def compress_model(
                 "model_def_script": model_def_script,
                 **measured,
             },
-            lower_kind="auto",
+            lower_kind="graph" if thermal_table else "auto",
+            do_atomic_virial=thermal_table,
             with_comm=with_comm,
         )
     else:

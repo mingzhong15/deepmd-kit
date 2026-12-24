@@ -256,9 +256,7 @@ giving $T_e (S_e-S_e^{\rm ref})^2$ for MSE. Both losses use the same labels.
 Train with `dp --pt-expt train input.json`. Load the resulting `.pt`
 checkpoint with `DeepPot` and call `eval_full` with `fparam` shaped
 `(nframes, 1)`. The frame outputs are `energy_redu`, `ele_entropy` and
-`internal_energy`. This mode currently supports eager execution only.
-Compiled training, frozen export, compression and LAMMPS deployment
-of these thermal outputs are outside this implementation. Each frame has
+`internal_energy`. Keep compiled training disabled. Each frame has
 one $T_e$, so these derivatives do not provide independent per-atom
 electronic temperatures or entropies.
 
@@ -290,6 +288,63 @@ $\partial U / \partial T_e$. Inspect the spread of the temperatures used
 for input normalization and confirm a nonzero response on the test set.
 The derivative identities alone can also hold for a constant prediction.
 Evaluate accuracy separately against held-out electronic-structure labels.
+
+#### Deploying finite-temperature models
+
+For DPA4, EC-DPA4, DPA4C and EC-DPA4C, freeze with the full graph
+interface to keep the temperature as a runtime input. For example,
+on a CPU host with a single MPI rank, run the following commands with
+the same PyTorch environment used to build the DeePMD LAMMPS plugin.
+
+```bash
+dp --pt-expt freeze -c model.ckpt.pt -o thermal.pte
+dp --pt-expt freeze -c model.ckpt.pt -o thermal.pt2 --single-rank
+dp --pt-expt freeze -c model.ckpt.pt -o table.pt2 --single-rank --compress
+```
+
+The first command exports a portable PyTorch graph. The other two
+compile for the device used at export. To tabulate a previously frozen
+graph, use `dp --pt-expt compress -i thermal.pte -o table.pte`.
+Check the result on the same coordinates, cells, atom types and multiple
+temperatures with `DeepPot.eval_full`. Compare the free energy, forces,
+virial, electronic entropy and internal energy against the checkpoint.
+
+Thermal compression replaces the distance-dependent radial network
+with a quintic Hermite table spanning zero to the cutoff (default
+spacing 0.01 Å). Type conditioning and the temperature-dependent
+fitting network remain live. DPA4 requires a single cutoff and no spin.
+This path supports double precision and uses standard tensor operations.
+The fused DPA4C kernel restrictions below apply to conventional models.
+Benchmark timing and memory separately. Tables can increase archive size.
+
+For a one-element W system in LAMMPS metal units, use the generic plugin
+with a prescribed electronic temperature in kelvin.
+
+```lammps
+pair_style deepmd table.pt2 fparam 2000
+pair_coeff * * W
+```
+
+To test a prescribed temperature ramp with the same model, replace
+those lines with the following block.
+
+```lammps
+variable Te atom "1500+500*step"
+compute TeFrame all reduce ave v_Te
+pair_style deepmd table.pt2 fparam_from_compute TeFrame
+pair_coeff * * W
+```
+
+The scalar is shared by all atoms. The plugin supplies the free energy
+to `pe`, forces and the mechanical virial. Read entropy and internal
+energy through the Python interface. A time-dependent prescribed
+temperature requires an external energy budget and does not implement
+electron dynamics. For a separate equilibrium control using
+`compute TEMP all temp/com`, initialize the compute with `run 0` after
+setting the pair coefficients and before advancing the system. Verify
+the initial force against a fixed-temperature evaluation. During a
+velocity-Verlet step the force call sees half-step velocities and
+the printed temperature uses end-of-step velocities.
 
 ### Mixed precision
 

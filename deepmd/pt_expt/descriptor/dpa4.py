@@ -278,6 +278,13 @@ class DescrptDPA4(DescrptDPA4DP):
         self.use_amp_infer = use_amp_infer()
         _promote_trainable_tree(self)
 
+    def _embed_radial(self, cache: Any) -> torch.Tensor:
+        table = getattr(self, "thermal_radial_table", None)
+        if table is None:
+            return super()._embed_radial(cache)
+        # The bias-free embedding maps zeroed padding to zero.
+        return table(cache.edge_len) * (cache.edge_env.reshape(-1, 1) != 0)
+
     def _bind_radial_kernel(self) -> None:
         """
         Bind the fused radial operator to the current envelope and basis modules.

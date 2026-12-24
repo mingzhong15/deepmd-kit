@@ -1603,6 +1603,7 @@ def _collect_metadata(
         "sel": model.get_sel(),
         "nnei": sum(model.get_sel()),
         "dim_fparam": model.get_dim_fparam(),
+        "electronic_temperature": bool(getattr(model, "electronic_temperature", False)),
         "dim_aparam": model.get_dim_aparam(),
         "dim_chg_spin": model.get_dim_chg_spin(),
         "mixed_types": model.mixed_types(),

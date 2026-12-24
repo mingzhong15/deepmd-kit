@@ -119,6 +119,9 @@ def canonical_lower_evaluator(model: Any) -> str | None:
         backend_device_type,
     )
 
+    # The canonical ABI has no slot for a dynamic electronic temperature.
+    if getattr(model, "electronic_temperature", False):
+        return None
     if dpa4c_eligible(model) and dpa4c_op_available():
         return "dpa4c"
     if dpa1_eligible(model):

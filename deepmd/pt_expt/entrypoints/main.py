@@ -666,11 +666,6 @@ def freeze(
     m, single_model_params = load_checkpoint_model(
         state_dict, head if multi_task else None
     )
-    if getattr(m, "electronic_temperature", False):
-        raise NotImplementedError(
-            "Electronic temperature requires eager inference. "
-            "The frozen graph does not yet export entropy or internal energy."
-        )
     m.eval()
 
     # A graph-capable model ALWAYS freezes through the NeighborGraph lower.
@@ -686,6 +681,10 @@ def freeze(
         model_uses_graph_lower,
     )
 
+    if getattr(m, "electronic_temperature", False) and (
+        not model_uses_graph_lower(m) or lower_kind not in ("graph", "auto", "nlist")
+    ):
+        raise NotImplementedError("Thermal export requires the full graph interface.")
     if lower_kind == "auto":
         lower_kind = "graph" if model_uses_graph_lower(m) else "nlist"
     elif lower_kind == "nlist" and model_uses_graph_lower(m):

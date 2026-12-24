@@ -103,19 +103,66 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             raise ValueError("Electronic temperature requires one frame parameter.")
         self.electronic_temperature = True
 
+    def _uses_thermal_table(self) -> bool:
+        if not self.electronic_temperature:
+            return False
+        from deepmd.pt_expt.descriptor.dpa4 import (
+            DescrptDPA4,
+        )
+        from deepmd.pt_expt.descriptor.dpa4c import (
+            DescrptDPA4C,
+        )
+
+        return isinstance(self.get_descriptor(), (DescrptDPA4, DescrptDPA4C))
+
+    def compression_needs_min_nbor_dist(self) -> bool:
+        return (
+            not self._uses_thermal_table() and super().compression_needs_min_nbor_dist()
+        )
+
+    def enable_compression(
+        self,
+        table_extrapolate: float = 5,
+        table_stride_1: float = 0.01,
+        table_stride_2: float = 0.1,
+        check_frequency: int = -1,
+    ) -> None:
+        if not self._uses_thermal_table():
+            return super().enable_compression(
+                table_extrapolate, table_stride_1, table_stride_2, check_frequency
+            )
+        from deepmd.pt_expt.utils.thermal_radial import (
+            ThermalRadialTable,
+        )
+
+        descriptor = self.get_descriptor()
+        if hasattr(descriptor, "thermal_radial_table"):
+            raise ValueError("Thermal radial compression is already enabled.")
+        descriptor.thermal_radial_table = ThermalRadialTable(descriptor, table_stride_1)
+        self.thermal_radial_stride = table_stride_1
+
     def serialize(self) -> dict:
         data = super().serialize()
         if self.electronic_temperature:
             data["electronic_temperature"] = True
+            if hasattr(self, "thermal_radial_stride"):
+                data["thermal_radial_stride"] = self.thermal_radial_stride
         return data
 
     @classmethod
     def deserialize(cls, data: dict) -> "EnergyModel":
         data = data.copy()
         enabled = data.pop("electronic_temperature", False)
+        stride = data.pop("thermal_radial_stride", None)
         model = super().deserialize(data)
         if enabled:
             model.enable_electronic_temperature()
+        if stride is not None:
+            if not model._uses_thermal_table():
+                raise ValueError(
+                    "Thermal radial tables require a thermal DPA4/C model."
+                )
+            model.enable_compression(table_stride_1=stride)
         return model
 
     def _temperature_input(
@@ -1270,7 +1317,7 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             # ``n_local`` (slot 2, DEVICE) is the owned-count input consumed
             # by the in-graph owned-node mask; the CPU ``nlocal`` comm
             # tensor is host control metadata for border_op only.
-            model_ret = model.forward_common_lower_graph(
+            model_ret = model._export_graph_outputs(
                 atype,
                 n_node,
                 n_local,

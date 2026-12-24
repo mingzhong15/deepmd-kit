@@ -285,10 +285,11 @@ one electronic temperature per frame in kelvin.
 The example uses entropy supervision. For the DPA4 control, set both
 `ts` prefactors to zero and leave both `se` prefactors at zero. Both
 models return the free energy, electronic entropy and internal energy
-through `DeepPot.eval_full` on a `.pt` checkpoint. See the
+through `DeepPot.eval_full` on `.pt`, `.pte` and `.pt2` models. See the
 [shared DPA4 and DPA4C comparison](dpa4c.md#dpa4-and-dpa4c-at-finite-temperature)
-for the data and validation conventions. Compiled training and frozen
-export of electronic thermodynamics are currently unsupported.
+for data and validation conventions. Keep compiled training disabled.
+For radial tabulation and single-rank LAMMPS, follow the
+[thermal deployment instructions](dpa4c.md#deploying-finite-temperature-models).
 
 ## Zone bridging
 
@@ -590,7 +591,9 @@ For a PyTorch checkpoint, use `dp --pt freeze` instead.
 
 Either command produces a `.pt2` file for ASE or LAMMPS. For a multi-task model,
 add `--task BRANCH_NAME` (aliases: `--head`, `--model-branch`) to select a branch. No extra export option is needed
-for multi-rank LAMMPS. DPA4 does not support model compression.
+for multi-rank LAMMPS with conventional DPA4. Radial tabulation is
+available for [finite-temperature models](dpa4c.md#deploying-finite-temperature-models)
+on the exportable backend.
 
 Export on the device type that will run the model. For a CPU archive, hide
 GPUs during export:

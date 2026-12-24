@@ -91,6 +91,9 @@ def _translate_energy_keys(
             ].squeeze(-2)
     if "mask" in model_ret:
         out["mask"] = model_ret["mask"]
+    for key in ("ele_entropy", "internal_energy"):
+        if key in model_ret:
+            out[key] = model_ret[key]
     return out
 
 
@@ -879,7 +882,11 @@ def make_model(
             # The fused pipeline emits the magnetic force as a value for a
             # descriptor that declares native spin, and returns nothing when it
             # cannot serve the request at all.
-            if not self.training and fused_energy_force_enabled():
+            if (
+                not self.training
+                and not getattr(self, "electronic_temperature", False)
+                and fused_energy_force_enabled()
+            ):
                 fused = _fused_energy_force_graph(
                     self, graph, atype, do_atomic_virial, spin
                 )
@@ -1394,6 +1401,25 @@ def make_model(
                 model.need_sorted_nlist_for_lower = _orig_need_sort
             return traced
 
+        def _export_graph_outputs(
+            self, *args: Any, **kwargs: Any
+        ) -> dict[str, torch.Tensor]:
+            """Trace optional temperature derivatives alongside the force graph."""
+            if not getattr(self, "electronic_temperature", False):
+                return self.forward_common_lower_graph(*args, **kwargs)
+            te = kwargs.get("fparam")
+            if te is None:
+                raise ValueError("Thermal graph export requires a frame temperature.")
+            te = te.detach().requires_grad_(True)
+            kwargs["fparam"] = te
+            outputs = self.forward_common_lower_graph(*args, **kwargs)
+            free = outputs["energy_redu"]
+            (grad,) = torch.autograd.grad(free.sum(), te)
+            entropy = -grad.reshape_as(free)
+            outputs["ele_entropy"] = entropy
+            outputs["internal_energy"] = free + te.reshape_as(free) * entropy
+            return outputs
+
         def forward_common_lower_graph_exportable(
             self,
             atype: torch.Tensor,
@@ -1509,7 +1535,7 @@ def make_model(
                             "The PME grid must contain at least two modes.",
                         )
                         mesh.mode_3 = pairs.flatten()
-                    return model.forward_common_lower_graph(
+                    return model._export_graph_outputs(
                         atype,
                         n_node,
                         n_local,
@@ -1563,7 +1589,7 @@ def make_model(
                 # forward_common_lower_graph creates the autograd leaf from
                 # edge_vec internally, so no outer detach/requires_grad_
                 # here (it would only add spurious ops to the traced graph).
-                return model.forward_common_lower_graph(
+                return model._export_graph_outputs(
                     atype,
                     n_node,
                     n_local,

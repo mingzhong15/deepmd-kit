@@ -280,6 +280,16 @@ class DescrptDPA4C(DescrptDPA4CDP):
             None if self.compress else charge_spin, nf, ref
         )
 
+    def _radial_profiles(
+        self, distance: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        table = getattr(self, "thermal_radial_table", None)
+        if table is None:
+            return super()._radial_profiles(distance)
+        values = table(distance)
+        modes = values[:, self.channels :] if self.radial_modes else None
+        return values[:, : self.channels], modes
+
     def build_edge_features(
         self,
         graph: Any,

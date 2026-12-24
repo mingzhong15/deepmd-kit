@@ -1793,7 +1793,7 @@ class DescrptDPA4(ExpertComponent, NativeOP, BaseDescriptor):
         x0_out = x0  # (N, C)
 
         # === Step 4. Compute radial features for the initial seed (fp32+) ===
-        radial_feat_flat = self.radial_embedding(edge_cache.edge_rbf)
+        radial_feat_flat = self._embed_radial(edge_cache)
         radial_feat = xp.reshape(
             radial_feat_flat,
             (
@@ -1978,6 +1978,10 @@ class DescrptDPA4(ExpertComponent, NativeOP, BaseDescriptor):
                 )
         return [caches[radius] for radius in self.block_rcut]
 
+    def _embed_radial(self, cache: EdgeCache) -> Array:
+        """Evaluate the radial map for the seed or a cutoff-specific cache."""
+        return self.radial_embedding(cache.edge_rbf)
+
     def _block_radial_features(
         self, seed_radial: Array, caches: list[EdgeCache]
     ) -> list[Array]:
@@ -1991,7 +1995,7 @@ class DescrptDPA4(ExpertComponent, NativeOP, BaseDescriptor):
         ):
             if radius not in radial_by_cutoff:
                 radial = xp.reshape(
-                    self.radial_embedding(cache.edge_rbf),
+                    self._embed_radial(cache),
                     (cache.src.shape[0], self.node_init_lmax + 1, self.channels),
                 )
                 if self.version >= 1.1:

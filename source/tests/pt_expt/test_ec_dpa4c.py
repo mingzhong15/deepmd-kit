@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Eager electronic-temperature DPA4 and DPA4C on small, synthetic Au frames."""
+"""Electronic-temperature DPA4 and DPA4C on small, synthetic Au frames."""
 
 import os
 import tempfile
@@ -14,7 +14,11 @@ import torch
 from deepmd.infer import (
     DeepPot,
 )
+from deepmd.pt_expt.entrypoints.compress import (
+    enable_compression,
+)
 from deepmd.pt_expt.entrypoints.main import (
+    freeze,
     get_trainer,
 )
 from deepmd.pt_expt.model import (
@@ -183,6 +187,56 @@ class TestElectronicDPA4C(unittest.TestCase):
                 expected = ref[key].detach().cpu()
                 actual = torch.from_numpy(output[key]).reshape_as(expected)
                 torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-10)
+
+    def test_thermal_compression(self) -> None:
+        """The tabulated graph keeps differentiable, dynamic temperatures."""
+        self.model.eval()
+        coords = self.coord + 0.013 * torch.sin(self.coord)
+        ref = self.model(coords, self.atype, fparam=self.te)
+        self.assertFalse(self.model.compression_needs_min_nbor_dist())
+        with self.assertRaises(ValueError):
+            self.model.enable_compression(table_stride_1=0.0)
+        self.model.enable_compression()
+        with self.assertRaises(ValueError):
+            self.model.enable_compression()
+        restored = BaseModel.deserialize(self.model.serialize()).to(DEVICE).eval()
+        self.assertTrue(hasattr(restored.get_descriptor(), "thermal_radial_table"))
+        actual = restored(coords, self.atype, fparam=self.te)
+        for key in ("energy", "force", "virial", "ele_entropy", "internal_energy"):
+            torch.testing.assert_close(actual[key], ref[key], rtol=1e-6, atol=1e-8)
+
+    def test_freeze_and_compress(self) -> None:
+        """Check the exported graph as well as the serialized model."""
+        wrapper = ModelWrapper(self.model, model_params=self.config)
+        self.model.eval()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "model.pt")
+            torch.save({"model": wrapper.state_dict()}, path)
+            frozen = path + "e"
+            compressed = str(Path(directory) / "table.pte")
+            freeze(path, output=frozen, with_comm=False)
+            enable_compression(frozen, compressed)
+            inputs = (
+                self.coord.cpu().numpy(),
+                None,
+                self.atype[0].cpu().numpy(),
+            )
+            temp = self.te.cpu().numpy()
+            ref = DeepPot(path, auto_batch_size=False).eval_full(*inputs, fparam=temp)
+            for filename in (frozen, compressed):
+                dp = DeepPot(filename, auto_batch_size=False)
+                self.assertTrue(dp.has_electronic_entropy)
+                pred = dp.eval_full(*inputs, fparam=temp)
+                for key in (
+                    "energy_redu",
+                    "energy_derv_r",
+                    "energy_derv_c_redu",
+                    "ele_entropy",
+                    "internal_energy",
+                ):
+                    np.testing.assert_allclose(
+                        pred[key], ref[key], rtol=1e-6, atol=1e-8
+                    )
 
     def test_train_from_npy(self) -> None:
         """Exercise data requirements, the optimizer, metrics and a real checkpoint."""
