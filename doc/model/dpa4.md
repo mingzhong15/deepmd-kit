@@ -261,6 +261,35 @@ backend than PyTorch Exportable:
   `loss.type: "dens"`. See
   [the denoising example](../../examples/water/dpa4/input_dens.json).
 
+### Electronic temperature
+
+For DPA4 and its entropy-supervised variant EC-DPA4, use the eager
+PyTorch Exportable backend (`dp --pt-expt train input.json`). Keep the
+DPA4 descriptor and GLU fitting network. The following fields enable
+one electronic temperature per frame in kelvin.
+
+```json
+{
+  "model": {
+    "type": "dpa4",
+    "type_map": ["Au"],
+    "electronic_temperature": true,
+    "descriptor": {"type": "dpa4", "sel": 128, "rcut": 6.0},
+    "fitting_net": {"type": "dpa4_ener", "numb_fparam": 1, "neuron": [0]}
+  },
+  "training": {"enable_compile": false},
+  "loss": {"type": "ener", "start_pref_ts": 10.0, "limit_pref_ts": 1.0}
+}
+```
+
+The example uses entropy supervision. For the DPA4 control, set both
+`ts` prefactors to zero and leave both `se` prefactors at zero. Both
+models return the free energy, electronic entropy and internal energy
+through `DeepPot.eval_full` on a `.pt` checkpoint. See the
+[shared DPA4 and DPA4C comparison](dpa4c.md#dpa4-and-dpa4c-at-finite-temperature)
+for the data and validation conventions. Compiled training and frozen
+export of electronic thermodynamics are currently unsupported.
+
 ## Zone bridging
 
 Zone bridging adds an analytical repulsive potential at short interatomic

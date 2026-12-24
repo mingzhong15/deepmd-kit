@@ -262,6 +262,35 @@ of these thermal outputs are outside this implementation. Each frame has
 one $T_e$, so these derivatives do not provide independent per-atom
 electronic temperatures or entropies.
 
+#### DPA4 and DPA4C at finite temperature
+
+Keep `electronic_temperature: true` and `numb_fparam: 1` in **all four**
+runs. The control still takes electronic temperature as an input and
+returns entropy as a derivative. The EC variant adds entropy supervision.
+Use the same frame splits, units and seeds across runs. Within each pair,
+keep the descriptor, fitting network, optimizer and all other loss weights
+fixed. For example, with both `se` prefactors zero, use the following
+`start_pref_ts` and `limit_pref_ts` settings.
+
+| Model | Model type | Descriptor | Fitting type | TS weights |
+| --- | --- | --- | --- | --- |
+| DPA4 | `dpa4` | `dpa4` | `dpa4_ener` | 0 to 0 |
+| EC-DPA4 | `dpa4` | `dpa4` | `dpa4_ener` | 10 to 1 |
+| DPA4C | `standard` | `dpa4c` | `ener` | 0 to 0 |
+| EC-DPA4C | `standard` | `dpa4c` | `ener` | 10 to 1 |
+
+All four run with `dp --pt-expt train input.json`. For the DPA4 GLU fitting
+network, see [electronic temperature in DPA4](dpa4.md#electronic-temperature).
+
+Use `DeepPot(checkpoint, auto_batch_size=False)` with its default neighbor
+builder selection for all four. Both families use graph inputs.
+For a fixed geometry, check that entropy agrees with the negative slope
+of the free energy and compare $T_e \partial S_e / \partial T_e$ with
+$\partial U / \partial T_e$. Inspect the spread of the temperatures used
+for input normalization and confirm a nonzero response on the test set.
+The derivative identities alone can also hold for a constant prediction.
+Evaluate accuracy separately against held-out electronic-structure labels.
+
 ### Mixed precision
 
 {ref}`use_amp <model[standard]/descriptor[dpa4c]/use_amp>` runs the

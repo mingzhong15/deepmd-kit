@@ -649,6 +649,10 @@ def get_model(model_params: dict) -> Any:
     elif model_type == "linear_ener":
         model = get_linear_model(model_params)
     elif model_type in ("SeZM", "sezm", "DPA4", "dpa4"):
+        if model_params.get("electronic_temperature"):
+            raise NotImplementedError(
+                "Use the pt_expt backend for DPA4 with electronic temperature."
+            )
         if "spin" in model_params:
             model = get_sezm_spin_model(model_params)
         else:

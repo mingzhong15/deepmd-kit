@@ -170,7 +170,7 @@ def get_sezm_model(
 
     descriptor, fitting, _ = _model_factory.get_model_components(data)
     long_range = _model_factory.get_long_range(data, descriptor, fitting)
-    return DPA4EnergyModel(
+    model = DPA4EnergyModel(
         descriptor=descriptor,
         fitting=fitting,
         type_map=data["type_map"],
@@ -179,6 +179,9 @@ def get_sezm_model(
         preset_out_bias=data.get("preset_out_bias"),
         **({} if long_range is None else {"long_range": long_range}),
     )
+    if data.get("electronic_temperature", False):
+        model.enable_electronic_temperature()
+    return model
 
 
 def get_standard_model(data: dict) -> BaseModel:
@@ -411,16 +414,21 @@ def get_model(data: dict) -> BaseModel:
         The data to construct the model.
     """
     data = expand_bridging_method(data)
-    if data.get("electronic_temperature", False) and (
-        data.get("type", "standard") != "standard"
-        or data.get("descriptor", {}).get("type") != "dpa4c"
-        or data.get("fitting_net", {}).get("type", "ener") != "ener"
-        or data.get("spin") is not None
-        or data.get("use_srtab") is not None
-    ):
-        raise ValueError(
-            "Electronic temperature requires a standard DPA4C energy model."
+    if data.get("electronic_temperature", False):
+        model_type = data.get("type", "standard")
+        standard_dpa4c = (
+            model_type == "standard"
+            and data.get("descriptor", {}).get("type") == "dpa4c"
+            and data.get("fitting_net", {}).get("type", "ener") == "ener"
         )
+        if (
+            not (standard_dpa4c or model_type in ("dpa4", "DPA4", "sezm", "SeZM"))
+            or "spin" in data
+            or "use_srtab" in data
+        ):
+            raise ValueError(
+                "Electronic temperature requires a DPA4 or DPA4C energy model."
+            )
     if data.get("lora") is not None:
         # The expansion keeps trainer-owned `lora` at the composition top
         # level (the pt trainer reads it there); pt_expt has no LoRA

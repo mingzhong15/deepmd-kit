@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Eager electronic-temperature DPA4C on small, synthetic Au frames."""
+"""Eager electronic-temperature DPA4 and DPA4C on small, synthetic Au frames."""
 
 import os
 import tempfile
@@ -36,8 +36,8 @@ from deepmd.utils.argcheck import (
 
 
 class TestElectronicDPA4C(unittest.TestCase):
-    def setUp(self) -> None:
-        self.config = {
+    def model_config(self) -> dict:
+        return {
             "type_map": ["Au"],
             "descriptor": {
                 "type": "dpa4c",
@@ -56,6 +56,9 @@ class TestElectronicDPA4C(unittest.TestCase):
             },
             "electronic_temperature": True,
         }
+
+    def setUp(self) -> None:
+        self.config = self.model_config()
         self.model = get_model(self.config).to(DEVICE)
         # Keep the untrained network away from activation saturation.
         self.model.get_fitting_net().fparam_inv_std.fill_(1.0 / 5000)
@@ -266,6 +269,31 @@ class TestElectronicDPA4C(unittest.TestCase):
         ragged, _ = loss(0.001, 5, pred, labels)
         torch.testing.assert_close(ragged, rectangular)
 
+    def test_finite_temperature_control(self) -> None:
+        """Turning off entropy supervision must keep thermodynamic outputs."""
+        loss = get_loss(
+            {"start_pref_ts": 0.0, "limit_pref_ts": 0.0, "relative_ts": 0.0003125},
+            0.001,
+            1,
+            self.model,
+        )
+        wrapper = ModelWrapper(self.model, loss)
+        target = {
+            "energy": torch.zeros_like(self.te),
+            "force": torch.zeros_like(self.coord),
+            "find_energy": 1.0,
+            "find_force": 1.0,
+        }
+        pred, objective, metrics = wrapper(
+            self.coord, self.atype, fparam=self.te, cur_lr=0.001, label=target
+        )
+        self.assertNotIn("rmse_ts", metrics)
+        self.assertGreater(pred["ele_entropy"].abs().max().item(), 1e-12)
+        torch.testing.assert_close(
+            pred["internal_energy"], pred["energy"] + self.te * pred["ele_entropy"]
+        )
+        objective.backward()
+
     def test_opt_in(self) -> None:
         with self.assertRaisesRegex(ValueError, "fparam"):
             self.model(self.coord, self.atype)
@@ -275,3 +303,16 @@ class TestElectronicDPA4C(unittest.TestCase):
             get_loss({"start_pref_ts": 1.0}, 0.001, 1, plain)
         with self.assertRaisesRegex(ValueError, "one frame parameter"):
             get_model({**self.config, "fitting_net": {"numb_fparam": 2}})
+
+
+class TestElectronicDPA4(TestElectronicDPA4C):
+    """Apply the same temperature and entropy contract to the DPA4 GLU head."""
+
+    def model_config(self) -> dict:
+        config = super().model_config()
+        config["type"] = "dpa4"
+        config["descriptor"].update(
+            type="dpa4", channels=16, mmax=1, n_blocks=2, sel=20
+        )
+        config["fitting_net"].update(type="dpa4_ener", neuron=[0])
+        return config

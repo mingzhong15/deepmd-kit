@@ -4647,6 +4647,14 @@ def sezm_model_args() -> Argument:
                 doc=supported_backends("pt", "jax", "pt_expt") + doc_fitting,
             ),
             Argument(
+                "electronic_temperature",
+                bool,
+                optional=True,
+                default=False,
+                doc=supported_backends("pt_expt")
+                + "Interpret the single frame parameter as electronic temperature in K.",
+            ),
+            Argument(
                 "use_compile",
                 bool,
                 optional=True,
