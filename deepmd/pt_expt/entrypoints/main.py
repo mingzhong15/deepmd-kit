@@ -666,6 +666,11 @@ def freeze(
     m, single_model_params = load_checkpoint_model(
         state_dict, head if multi_task else None
     )
+    if getattr(m, "electronic_temperature", False):
+        raise NotImplementedError(
+            "Electronic temperature requires eager inference. "
+            "The frozen graph does not yet export entropy or internal energy."
+        )
     m.eval()
 
     # A graph-capable model ALWAYS freezes through the NeighborGraph lower.

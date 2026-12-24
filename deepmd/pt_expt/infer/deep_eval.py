@@ -890,6 +890,8 @@ class DeepEval(DeepEvalBackend):
                     charge_spin: torch.Tensor | None = None,
                     *topology_vals: torch.Tensor,
                 ) -> dict[str, torch.Tensor]:
+                    if self.get_has_electronic_entropy():
+                        fparam = model._temperature_input(fparam, n_node.shape[0])
                     model_ret = model.forward_common_lower_graph(
                         atype,
                         n_node,
@@ -908,13 +910,16 @@ class DeepEval(DeepEvalBackend):
                         charge_spin=charge_spin,
                         topologies=unflatten_topologies(topology_names, topology_vals),
                     )
-                    return _translate_energy_keys(
+                    result = _translate_energy_keys(
                         model_ret,
                         do_grad_r=do_grad_r,
                         do_grad_c=do_grad_c,
                         do_atomic_virial=True,
                         local=True,
                     )
+                    if self.get_has_electronic_entropy():
+                        return model._with_entropy(result, fparam)
+                    return result
 
                 self.exported_module = _eager_runner_graph
         else:
@@ -1347,6 +1352,10 @@ class DeepEval(DeepEvalBackend):
             "get_intensive is only available for property models with the "
             "reconstructed dpmodel (not in metadata-only mode)."
         )
+
+    def get_has_electronic_entropy(self) -> bool:
+        """Whether this eager checkpoint differentiates F with respect to T."""
+        return bool(getattr(self._dpmodel, "electronic_temperature", False))
 
     def get_has_efield(self) -> bool:
         """Check if the model has efield."""
@@ -2253,6 +2262,8 @@ class DeepEval(DeepEvalBackend):
         for odef in request_defs:
             shape = self._get_output_shape(odef, nframes, natoms)
             gkey = _GRAPH_CATEGORY_TO_KEY.get(odef.category)
+            if odef.category == OutputVariableCategory.OUT and not odef.atomic:
+                gkey = odef.name
             val = model_ret.get(gkey) if gkey is not None else None
             if val is not None:
                 results.append(val.detach().cpu().numpy().reshape(shape))
@@ -2791,6 +2802,8 @@ class DeepEval(DeepEvalBackend):
             # force
             return [nframes, *odef.shape[:-1], natoms, 3]
         elif odef.category == OutputVariableCategory.OUT:
+            if not odef.atomic:
+                return [nframes, *odef.shape, 1]
             # atom_energy, atom_tensor
             return [nframes, natoms, *odef.shape, 1]
         elif odef.category == OutputVariableCategory.DERV_R_DERV_R:

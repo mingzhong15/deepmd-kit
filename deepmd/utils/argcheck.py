@@ -4451,7 +4451,7 @@ def standard_model_args() -> Argument:
                 bool,
                 optional=True,
                 default=False,
-                doc=supported_backends("pt")
+                doc=supported_backends("pt", "pt_expt")
                 + "Interpret the single frame parameter as electronic temperature in K.",
             ),
             long_range_args(),
@@ -5824,28 +5824,28 @@ def loss_ener() -> list[Argument]:
             [float, int],
             optional=True,
             default=0.00,
-            doc=supported_backends("pt") + doc_start_pref_se,
+            doc=supported_backends("pt", "pt_expt") + doc_start_pref_se,
         ),
         Argument(
             "limit_pref_se",
             [float, int],
             optional=True,
             default=0.00,
-            doc=supported_backends("pt") + doc_limit_pref_se,
+            doc=supported_backends("pt", "pt_expt") + doc_limit_pref_se,
         ),
         Argument(
             "start_pref_ts",
             [float, int],
             optional=True,
             default=0.00,
-            doc=supported_backends("pt") + doc_start_pref_ts,
+            doc=supported_backends("pt", "pt_expt") + doc_start_pref_ts,
         ),
         Argument(
             "limit_pref_ts",
             [float, int],
             optional=True,
             default=0.00,
-            doc=supported_backends("pt") + doc_limit_pref_ts,
+            doc=supported_backends("pt", "pt_expt") + doc_limit_pref_ts,
         ),
         Argument("relative_ts", [float, None], optional=True, doc=doc_relative_ts),
     ]

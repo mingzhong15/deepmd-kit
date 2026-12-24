@@ -213,6 +213,55 @@ The recommended objective is the standard conservative energy loss:
 
 See [training energy models](train-energy.md) for the general workflow.
 
+### Electronic temperature (EC-DPA4C)
+
+An eager DPA4C energy model can learn the Helmholtz free energy
+$F(\mathbf{R}, T_e)$ of a frame at a single electronic temperature.
+The fitting network reads $T_e$ as a frame parameter. Forces and virials
+follow from the same free energy at fixed $T_e$. At fixed positions and
+cell, automatic differentiation gives
+
+$$
+S_e = -\frac{\partial F}{\partial T_e}, \qquad
+U = F + T_e S_e.
+$$
+
+For example, merge the following fields into an energy training input.
+
+```json
+{
+  "model": {
+    "type_map": ["Au"],
+    "electronic_temperature": true,
+    "descriptor": {"type": "dpa4c"},
+    "fitting_net": {"type": "ener", "numb_fparam": 1}
+  },
+  "loss": {
+    "type": "ener",
+    "start_pref_ts": 10.0,
+    "limit_pref_ts": 1.0
+  },
+  "training": {"enable_compile": false}
+}
+```
+
+Supply one temperature per frame in `fparam.npy` (K), the total free energy
+in `energy.npy` (eV) and the total electronic entropy in `ele_entropy.npy`
+(eV/K). A system without entropy labels contributes only its other enabled
+targets. The `ts` loss compares $T_e S_e$ and optionally divides the residual
+by $|T_e S_e^{\rm ref}|$ plus `relative_ts` before atom normalization.
+The `se` prefactors instead weight the entropy error by temperature,
+giving $T_e (S_e-S_e^{\rm ref})^2$ for MSE. Both losses use the same labels.
+
+Train with `dp --pt-expt train input.json`. Load the resulting `.pt`
+checkpoint with `DeepPot` and call `eval_full` with `fparam` shaped
+`(nframes, 1)`. The frame outputs are `energy_redu`, `ele_entropy` and
+`internal_energy`. This mode currently supports eager execution only.
+Compiled training, frozen export, compression and LAMMPS deployment
+of these thermal outputs are outside this implementation. Each frame has
+one $T_e$, so these derivatives do not provide independent per-atom
+electronic temperatures or entropies.
+
 ### Mixed precision
 
 {ref}`use_amp <model[standard]/descriptor[dpa4c]/use_amp>` runs the

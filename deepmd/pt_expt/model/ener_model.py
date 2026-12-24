@@ -95,6 +95,62 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
         DPModelCommon.__init__(self)
         DPEnergyModel_.__init__(self, *args, **kwargs)
         self._hessian_enabled = False
+        self.electronic_temperature = False
+
+    def enable_electronic_temperature(self) -> None:
+        """Use the sole frame parameter as the electronic temperature in K."""
+        if self.get_dim_fparam() != 1 or not self.do_grad_r("energy"):
+            raise ValueError("Electronic temperature requires one frame parameter.")
+        self.electronic_temperature = True
+
+    def serialize(self) -> dict:
+        data = super().serialize()
+        if self.electronic_temperature:
+            data["electronic_temperature"] = True
+        return data
+
+    @classmethod
+    def deserialize(cls, data: dict) -> "EnergyModel":
+        data = data.copy()
+        enabled = data.pop("electronic_temperature", False)
+        model = super().deserialize(data)
+        if enabled:
+            model.enable_electronic_temperature()
+        return model
+
+    def _temperature_input(
+        self, fparam: torch.Tensor | None, nframes: int
+    ) -> torch.Tensor | None:
+        if not self.electronic_temperature:
+            return fparam
+        if (
+            fparam is None
+            or fparam.shape != (nframes, 1)
+            or not fparam.is_floating_point()
+        ):
+            raise ValueError(
+                "Expected floating-point fparam of shape (nframes, 1) in K."
+            )
+        if not fparam.requires_grad:
+            return fparam.detach().requires_grad_(True)
+        return fparam
+
+    def _with_entropy(
+        self, result: dict[str, torch.Tensor], fparam: torch.Tensor | None
+    ) -> dict[str, torch.Tensor]:
+        """Differentiate frame free energies at fixed coordinates and cell."""
+        if self.electronic_temperature:
+            assert fparam is not None
+            energy = result["energy"]
+            # Frames are independent. Keep the graph for mixed derivatives
+            # during fitting and for heat capacities from dS/dT in eager mode.
+            (grad,) = torch.autograd.grad(
+                energy.sum(), fparam, create_graph=True, retain_graph=True
+            )
+            entropy = -grad.reshape_as(energy)
+            result["ele_entropy"] = entropy
+            result["internal_energy"] = energy + fparam.reshape_as(energy) * entropy
+        return result
 
     def enable_hessian(self) -> None:
         if self._hessian_enabled:
@@ -616,6 +672,7 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             the ``vesin`` O(N) cell list) may be injected to accelerate
             neighbor-list construction without changing the model outputs.
         """
+        fparam = self._temperature_input(fparam, atype.shape[0])
         model_ret = self.call_common(
             coord,
             atype,
@@ -626,11 +683,12 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             do_atomic_virial=do_atomic_virial,
             neighbor_list=neighbor_list,
         )
-        return self._translate_eager_call(
+        result = self._translate_eager_call(
             model_ret,
             atype,
             do_atomic_virial=do_atomic_virial,
         )
+        return self._with_entropy(result, fparam)
 
     def forward_ragged(
         self,
@@ -678,6 +736,7 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             Public energy-model keys; per-atom entries have leading dimension
             ``N`` and per-frame entries ``nf``.
         """
+        fparam = self._temperature_input(fparam, n_node.shape[0])
         model_ret = self.call_common_ragged(
             coord,
             atype,
@@ -689,11 +748,12 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
             charge_spin=charge_spin,
             spin=spin,
         )
-        return self._translate_eager_call(
+        result = self._translate_eager_call(
             model_ret,
             atype,
             do_atomic_virial=do_atomic_virial,
         )
+        return self._with_entropy(result, fparam)
 
     def forward_lower(
         self,
@@ -706,6 +766,7 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
         do_atomic_virial: bool = False,
         charge_spin: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
+        fparam = self._temperature_input(fparam, extended_atype.shape[0])
         model_ret = self.call_common_lower(
             extended_coord,
             extended_atype,
@@ -729,7 +790,7 @@ class EnergyModel(DPModelCommon, DPEnergyModel_):
                 )
         if "mask" in model_ret:
             model_predict["mask"] = model_ret["mask"]
-        return model_predict
+        return self._with_entropy(model_predict, fparam)
 
     def translated_output_def(self) -> dict[str, Any]:
         out_def_data = self.model_output_def().get_data()

@@ -217,10 +217,13 @@ class ModelWrapper(torch.nn.Module):
             # frame's own from ``model_pred["n_node"]``; terms that cannot
             # express themselves per frame refuse such a batch instead.
             natoms = atype.shape[-1]
+            loss_input = model_pred
+            if "ele_entropy" in model_pred and fparam is not None:
+                loss_input = {**model_pred, "fparam": fparam}
             loss, more_loss = self.loss[task_key](
                 cur_lr,
                 natoms,
-                model_pred,
+                loss_input,
                 label,
             )
             return model_pred, loss, more_loss

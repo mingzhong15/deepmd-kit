@@ -223,7 +223,10 @@ def get_standard_model(data: dict) -> BaseModel:
             'explicitly with `type: "linear_ener"` and an `inner_potential` '
             "sub-model."
         )
-    return _model_factory.get_standard_model(data)
+    model = _model_factory.get_standard_model(data)
+    if data.get("electronic_temperature", False):
+        model.enable_electronic_temperature()
+    return model
 
 
 def get_native_spin_model(
@@ -408,6 +411,16 @@ def get_model(data: dict) -> BaseModel:
         The data to construct the model.
     """
     data = expand_bridging_method(data)
+    if data.get("electronic_temperature", False) and (
+        data.get("type", "standard") != "standard"
+        or data.get("descriptor", {}).get("type") != "dpa4c"
+        or data.get("fitting_net", {}).get("type", "ener") != "ener"
+        or data.get("spin") is not None
+        or data.get("use_srtab") is not None
+    ):
+        raise ValueError(
+            "Electronic temperature requires a standard DPA4C energy model."
+        )
     if data.get("lora") is not None:
         # The expansion keeps trainer-owned `lora` at the composition top
         # level (the pt trainer reads it there); pt_expt has no LoRA

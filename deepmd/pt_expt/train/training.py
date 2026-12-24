@@ -148,6 +148,9 @@ from deepmd.pt_expt.loss import (
     TensorLoss,
     UniMolLoss,
 )
+from deepmd.pt_expt.loss.ener import (
+    ElectronicEnergyLoss,
+)
 from deepmd.pt_expt.model import (
     get_model,
 )
@@ -465,6 +468,16 @@ def get_loss(
     loss_type = loss_params.get("type", "ener")
     if loss_type == "ener":
         loss_params["starter_learning_rate"] = start_lr
+        if any(
+            loss_params.get(f"{stage}_pref_{term}", 0.0)
+            for stage in ("start", "limit")
+            for term in ("se", "ts")
+        ):
+            if not getattr(_model, "electronic_temperature", False):
+                raise ValueError(
+                    "Entropy fitting requires model.electronic_temperature."
+                )
+            return ElectronicEnergyLoss(**loss_params)
         return EnergyLoss(**loss_params)
     elif loss_type == "dos":
         loss_params["starter_learning_rate"] = start_lr
@@ -2100,6 +2113,12 @@ class Trainer(AbstractTrainer):
                 if self.multi_task
                 else config.get("loss", {})
             )
+            if self.enable_compile and getattr(
+                self.models[model_key], "electronic_temperature", False
+            ):
+                raise NotImplementedError(
+                    "Electronic temperature requires training.enable_compile=false."
+                )
             self.losses[model_key] = get_loss(
                 deepcopy(loss_param),
                 config["learning_rate"]["start_lr"],
