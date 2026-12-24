@@ -7,6 +7,9 @@ import unittest
 from pathlib import (
     Path,
 )
+from unittest.mock import (
+    patch,
+)
 
 import numpy as np
 import torch
@@ -37,6 +40,32 @@ from deepmd.pt_expt.utils.env import (
 from deepmd.utils.argcheck import (
     normalize,
 )
+
+
+class TestHipNeighborGraph(unittest.TestCase):
+    def test_auto_search(self) -> None:
+        """An importable CUDA-only neighbor wheel cannot serve a HIP device."""
+        from deepmd.pt_expt.utils.graph_builder import (
+            resolve_auto_graph_builder,
+        )
+
+        with (
+            patch.object(torch.version, "hip", "6.0"),
+            patch(
+                "deepmd.pt_expt.utils.vesin_neighbor_list.is_vesin_torch_available",
+                return_value=True,
+            ),
+            patch(
+                "deepmd.pt_expt.utils.cell_graph_builder.is_cell_search_available"
+            ) as cell,
+        ):
+            for available in (True, False):
+                cell.return_value = available
+                for nf in (1, 2):
+                    self.assertEqual(
+                        resolve_auto_graph_builder("cuda", nf),
+                        "cell" if available else "dense",
+                    )
 
 
 class TestElectronicDPA4C(unittest.TestCase):

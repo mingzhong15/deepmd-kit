@@ -43,6 +43,7 @@ def resolve_auto_graph_builder(
 
     Notes
     -----
+    * ROCm: CPU cell search if available, otherwise ``dense``.
     * CUDA + ``nf == 1`` + ``vesin.torch``: ``vesin``.
     * CUDA + ``nvalchemiops``: ``nv``.
     * CPU + the operator library: ``cell``, whose search is threaded.
@@ -91,6 +92,11 @@ def resolve_auto_graph_builder(
         raise ValueError(f"nf must be >= 1, got {nf}")
 
     dev = torch.device(device)
+    if dev.type == "cuda" and torch.version.hip is not None:
+        # PyTorch also names HIP devices "cuda". The optional Vesin wheel
+        # can import on a HIP host yet require libcuda at the first search.
+        # DeepEval transfers the CPU-built edges to the accelerator.
+        return "cell" if is_cell_search_available() else "dense"
     if dev.type == "cuda" and nf == 1 and is_vesin_torch_available():
         return "vesin"
     nv_available = is_nv_available()
