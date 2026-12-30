@@ -375,6 +375,8 @@ class DeepEvalBackend(_InputLayout, ABC):
         ):
             return [nframes, *odef.shape[:-1], natoms, 3]
         elif odef.category == OutputVariableCategory.OUT:
+            if not odef.atomic:
+                return [nframes, *odef.shape]
             return [nframes, natoms, *odef.shape, 1]
         elif odef.category == OutputVariableCategory.DERV_R_DERV_R:
             return [nframes, 3 * natoms, 3 * natoms]

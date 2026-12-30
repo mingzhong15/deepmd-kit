@@ -485,6 +485,13 @@ def standard_model_args() -> Argument:
                 default=defaults["info"],
                 doc=supported_backends("pt", "jax", "pd", "pt_expt", "tf2") + doc_info,
             ),
+            Argument(
+                "electronic_temperature",
+                bool,
+                optional=True,
+                doc=supported_backends("pt_expt")
+                + "Interpret a single frame parameter as electronic temperature in K.",
+            ),
             long_range_args(),
             *_bridging_method_args(),
         ],

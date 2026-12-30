@@ -107,6 +107,24 @@ def loss_ener() -> list[Argument]:
     )
     return [
         symm_virial_argument("pt_expt", "jax", "tf2"),
+        *[
+            Argument(
+                f"{stage}_pref_{term}",
+                [float, int],
+                optional=True,
+                doc=supported_backends("pt_expt")
+                + f"{stage.title()} weight for {name} using ele_entropy labels.",
+            )
+            for term, name in (("se", "temperature-weighted entropy"), ("ts", "T*S"))
+            for stage in ("start", "limit")
+        ],
+        Argument(
+            "relative_ts",
+            [float, int, None],
+            optional=True,
+            doc=supported_backends("pt_expt")
+            + "Normalize T*S errors by the absolute T*S label plus this positive energy shift.",
+        ),
         Argument(
             "start_pref_e",
             [float, int],

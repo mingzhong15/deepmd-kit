@@ -210,6 +210,52 @@ The recommended objective is the standard conservative energy loss:
 
 See [training energy models](train-energy.md) for the general workflow.
 
+### Electronic temperature and entropy
+
+For a standard DPA4C or DeepPot-SE (`se_e2_a`) energy model, set
+`model.electronic_temperature` to `true` and `model.fitting_net.numb_fparam`
+to `1`. Use `dp --pt-expt train` with eager execution. Each frame has one
+electronic temperature in kelvin (`fparam.npy`). The energy label is the
+frame free energy $A$ in eV. Forces and virials are its derivatives at
+fixed electronic temperature.
+
+The model differentiates the free energy at fixed coordinates and cell
+to obtain $S_e=-\partial A/\partial T_e$ and returns $U=A+T_e S_e$.
+With the default zero entropy weights, the model still computes both
+quantities. To fit entropy as well, provide frame totals in eV/K in
+`ele_entropy.npy`. For example, add the following to the energy loss:
+
+```json
+{
+  "start_pref_ts": 1.0,
+  "limit_pref_ts": 1.0
+}
+```
+
+The `ts` term fits $T_e(S_e-S_e^{\rm ref})$. A positive `relative_ts`
+in eV divides this residual by $|T_e S_e^{\rm ref}|+\mathrm{relative\_ts}$.
+Alternatively, `start_pref_se` and `limit_pref_se` weight the entropy
+error with a factor of $T_e$. Both schedules use the energy loss's
+learning-rate interpolation. Frames without entropy labels contribute
+only to the other active terms.
+
+Use a live training checkpoint for inference. The standard `eval()`
+tuple is unchanged. For inputs `coords`, `cells`, `atom_types` and a
+temperature array `te` of shape `(nframes, 1)`:
+
+```python
+from deepmd.infer import DeepPot
+
+dp = DeepPot("model.ckpt.pt")
+out = dp.eval_full(coords, cells, atom_types, fparam=te)
+free_energy = out["energy_redu"].reshape(-1, 1)
+entropy = out["ele_entropy"]
+internal_energy = out["internal_energy"]
+```
+
+This option requires eager execution. Compiled training, frozen export,
+coordinate Hessians, spin and analytical bridging are unsupported.
+
 ### Mixed precision
 
 {ref}`use_amp <model[standard]/descriptor[dpa4c]/use_amp>` runs the

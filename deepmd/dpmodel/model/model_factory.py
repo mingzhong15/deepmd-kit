@@ -226,6 +226,23 @@ class BackendModelFactory:
             raise NotImplementedError(
                 f"`lora` is not supported in the {self.backend_name} backend."
             )
+        if data.get("electronic_temperature"):
+            if self.backend_name != "pt_expt":
+                raise NotImplementedError("Electronic temperature requires --pt-expt.")
+            if (
+                data.get("type", "standard") != "standard"
+                or data.get("descriptor", {}).get("type") not in ("dpa4c", "se_e2_a")
+                or data.get("fitting_net", {}).get("type", "ener") != "ener"
+                or "spin" in data
+                or "use_srtab" in data
+                or _has_bridging(data)
+            ):
+                raise ValueError(
+                    "Electronic temperature requires a standard DeepPot-SE or DPA4C energy model."
+                )
+            model = self._standard_model(data)
+            model.enable_electronic_temperature()
+            return model
         is_property = data.get("fitting_net", {}).get("type") == "property"
         if is_property:
             data = self._property_config(data)

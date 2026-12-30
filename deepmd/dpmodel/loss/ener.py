@@ -944,3 +944,125 @@ class EnergyLoss(Loss):
             data.setdefault("start_pref_h", 0.0)
             data.setdefault("limit_pref_h", 0.0)
         return cls(**data)
+
+
+class ElectronicEnergyLoss(EnergyLoss):
+    """Fit frame entropy or T*S alongside the usual free-energy targets."""
+
+    def __init__(
+        self,
+        *,
+        start_pref_se: float = 0.0,
+        limit_pref_se: float = 0.0,
+        start_pref_ts: float = 0.0,
+        limit_pref_ts: float = 0.0,
+        relative_ts: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        if relative_ts is not None and not 0 < relative_ts < float("inf"):
+            raise ValueError("relative_ts must be positive.")
+        if self.use_huber:
+            raise ValueError("Huber loss is not supported for electronic entropy.")
+        self.relative_ts = relative_ts
+        self.terms = {
+            key: (start, limit)
+            for key, start, limit in (
+                ("se", start_pref_se, limit_pref_se),
+                ("ts", start_pref_ts, limit_pref_ts),
+            )
+            if start or limit
+        }
+
+    def serialize(self) -> dict:
+        """Preserve the entropy schedule and relative-error scale."""
+        data = super().serialize()
+        data["@class"] = "ElectronicEnergyLoss"
+        data["relative_ts"] = self.relative_ts
+        for key, (start, limit) in self.terms.items():
+            data[f"start_pref_{key}"] = start
+            data[f"limit_pref_{key}"] = limit
+        return data
+
+    @property
+    def label_requirement(self) -> list[DataRequirementItem]:
+        return [
+            *super().label_requirement,
+            DataRequirementItem(
+                "ele_entropy", ndof=1, atomic=False, must=False, high_prec=True
+            ),
+        ]
+
+    @property
+    def training_metric_names(self) -> tuple[str, ...]:
+        prefix = "rmse" if self.loss_func == "mse" else "mae"
+        return super().training_metric_names + tuple(
+            f"{prefix}_{key}" for key in self.terms
+        )
+
+    @property
+    def required_outputs(self) -> frozenset[str]:
+        return super().required_outputs | {"energy", "ele_entropy"}
+
+    @property
+    def metric_labels(self) -> dict[str, tuple[str, ...]]:
+        return {
+            **super().metric_labels,
+            **{
+                f"{metric}_{term}": ("ele_entropy",)
+                for term in self.terms
+                for metric in ("mae", "rmse")
+            },
+        }
+
+    def _additional_loss(
+        self,
+        ratio: float,
+        natoms: int,
+        model: dict[str, Array],
+        labels: dict[str, Array],
+        frame_id: Array | None,
+        metrics: dict[str, Array],
+        mae: bool,
+    ) -> Array:
+        """Apply each schedule to a frame residual, excluding unlabeled rows."""
+        xp = array_api_compat.array_namespace(model["ele_entropy"])
+        pred = xp.reshape(model["ele_entropy"], (-1,))
+        te = xp.reshape(xp.astype(model["fparam"], pred.dtype), (-1,))
+        counts = frame_atom_counts(model, pred.dtype, frame_id)
+        inverse = 1.0 / natoms if counts is None else 1.0 / xp.clip(counts, 1.0, None)
+        valid = label_frames(labels, "ele_entropy")
+        if counts is not None:
+            valid = (counts > 0) & valid
+        found = has_labels(valid)
+        te = mask_rows(te, valid)
+        target = xp.reshape(labels.get("ele_entropy", xp.zeros_like(pred)), (-1,))
+        target = mask_rows(target, valid)
+        diff = mask_rows(pred, valid) - target
+        total = 0
+        for term, (start, limit) in self.terms.items():
+            residual = diff
+            if term == "ts":
+                residual = te * diff
+                if self.relative_ts is not None:
+                    residual = residual / (xp.abs(te * target) + self.relative_ts)
+            weight = te if term == "se" else 1.0
+            if mae or self.loss_func == "mae":
+                absolute = absolute_error(residual) * inverse
+                metrics[f"mae_{term}"] = self.display_if_exist(
+                    observed_mean(absolute, valid), found
+                )
+            if self.loss_func == "mae":
+                error = weight * absolute
+            else:
+                mse = observed_mean(xp.square(residual * inverse), valid)
+                metrics[f"rmse_{term}"] = self.display_if_exist(xp.sqrt(mse), found)
+                error = (
+                    weight
+                    * xp.square(residual)
+                    * inverse ** (2 if self.intensive_ener_virial else 1)
+                )
+            total = total + (limit + (start - limit) * ratio) * observed_mean(
+                error, valid
+            )
+        return total

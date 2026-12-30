@@ -457,9 +457,19 @@ class Trainer(AbstractTrainer):
         self.model = self.models if self.multi_task else self.models[DEFAULT_TASK_KEY]
 
         # Loss ----------------------------------------------------------------
+        if self.enable_compile and any(
+            getattr(m, "electronic_temperature", False) for m in self.models.values()
+        ):
+            raise NotImplementedError(
+                "Electronic temperature requires training.enable_compile=false."
+            )
         self.losses = build_losses(config, self.models, backend="pt_expt")
         for key, loss in self.losses.items():
             if isinstance(loss, EnergyLoss) and loss.has_h:
+                if getattr(self.models[key], "electronic_temperature", False):
+                    raise NotImplementedError(
+                        "Electronic temperature does not support coordinate Hessian fitting."
+                    )
                 _validate_hessian_model(self.models[key], loss)
         self.loss = self.losses if self.multi_task else self.losses[DEFAULT_TASK_KEY]
 

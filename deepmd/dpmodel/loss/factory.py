@@ -22,6 +22,7 @@ from deepmd.dpmodel.loss import (
     TensorLoss,
     UniMolLoss,
 )
+from deepmd.dpmodel.loss.ener import ElectronicEnergyLoss
 from deepmd.dpmodel.loss.loss import (
     Loss,
 )
@@ -54,7 +55,18 @@ def build_losses(
         if kind in ("ener", "ener_spin", "dos"):
             params["starter_learning_rate"] = start_lr
         if kind == "ener":
-            losses[key] = EnergyLoss(**params)
+            if any(
+                params.get(f"{stage}_pref_{term}", 0.0)
+                for stage in ("start", "limit")
+                for term in ("se", "ts")
+            ):
+                if not getattr(model, "electronic_temperature", False):
+                    raise ValueError(
+                        "Entropy fitting requires model.electronic_temperature."
+                    )
+                losses[key] = ElectronicEnergyLoss(**params)
+            else:
+                losses[key] = EnergyLoss(**params)
         elif kind == "ener_spin":
             losses[key] = EnergySpinLoss(**params)
         elif kind == "dos":

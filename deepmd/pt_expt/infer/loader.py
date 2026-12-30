@@ -244,6 +244,14 @@ class LoadedModel(FeatureEvaluator):
                 "`.pt` (training checkpoint)."
             )
 
+        self.thermo_outputs = (
+            {
+                key: OutputVariableDef(key, [1], atomic=False)
+                for key in ("ele_entropy", "internal_energy")
+            }
+            if self.eager and getattr(self._model, "electronic_temperature", False)
+            else {}
+        )
         self._is_spin = bool(self.metadata["is_spin"])
         self._rcut = float(self.metadata["rcut"])
         self._type_map = list(self.metadata["type_map"])
@@ -259,6 +267,7 @@ class LoadedModel(FeatureEvaluator):
             self.graph_outputs = self._model_output_def.translated(
                 self.metadata["output_kind"]
             )
+            self.graph_outputs.update(self.thermo_outputs)
             self._OUTDEF_DP2BACKEND = {
                 field.name: key for key, field in self.graph_outputs.items()
             }
@@ -419,7 +428,13 @@ class LoadedModel(FeatureEvaluator):
                 do_atomic_virial: bool = False,
             ) -> dict[str, torch.Tensor]:
                 graph = GraphInputs.from_tensor_args(values[:width], magnetic=magnetic)
-                return graph.evaluate(
+                if self.thermo_outputs:
+                    graph = graph._replace(
+                        fparam=model._temperature_input(
+                            graph.fparam, graph.n_node.shape[0]
+                        )
+                    )
+                output = graph.evaluate(
                     model,
                     unflatten_topologies(topology_names, values[topology_slice]),
                     destination_sorted=True,
@@ -427,6 +442,10 @@ class LoadedModel(FeatureEvaluator):
                     request=request,
                     n_global=values[-1] if reads_global else None,
                 )
+
+                if self.thermo_outputs:
+                    return model._with_entropy(output, graph.fparam)
+                return output
 
             self.exported_module = _eager_runner_graph
             return
@@ -441,7 +460,9 @@ class LoadedModel(FeatureEvaluator):
             # The optional extended spin precedes the neighbor list and
             # mapping. All dense programs end with the same condition slots.
             *geometry, fparam, aparam, charge_spin = values
-            return model.forward_common_lower(
+            if self.thermo_outputs:
+                fparam = model._temperature_input(fparam, ext_atype.shape[0])
+            output = model.forward_common_lower(
                 ext_coord.detach().requires_grad_(True),
                 ext_atype,
                 *geometry,
@@ -450,5 +471,9 @@ class LoadedModel(FeatureEvaluator):
                 charge_spin=charge_spin,
                 do_atomic_virial=do_atomic_virial,
             )
+
+            if self.thermo_outputs:
+                model._with_entropy(output, fparam, "energy_redu")
+            return output
 
         self.exported_module = _eager_runner_nlist

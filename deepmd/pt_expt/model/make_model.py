@@ -642,6 +642,7 @@ class TorchModel(Model):
             and "energy" in definition.keys()
             and definition["energy"].r_differentiable
             and not second_derivatives
+            and not getattr(self, "electronic_temperature", False)
             and fused_energy_force_enabled()
         ):
             fused = _fused_energy_force_graph(

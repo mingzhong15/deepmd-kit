@@ -148,6 +148,7 @@ _TRAINER_KEYS = ("lora",)
 # Learned-model options are routed to the same child in both concise and
 # canonical compositions.
 _LEARNED_CHILD_KEYS = (
+    "electronic_temperature",
     "descriptor",
     "fitting_net",
     # A long-range module belongs to the learned energy; the composition then

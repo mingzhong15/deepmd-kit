@@ -625,6 +625,8 @@ def get_sezm_spin_model(model_params: dict) -> BaseModel:
 
 
 def get_model(model_params: dict) -> Any:
+    if model_params.get("electronic_temperature"):
+        raise NotImplementedError("Electronic temperature requires --pt-expt.")
     model_params = expand_bridging_method(model_params)
     model_type = model_params.get("type", "standard")
     if model_type == "standard":

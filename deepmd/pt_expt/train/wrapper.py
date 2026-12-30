@@ -104,6 +104,8 @@ class ModelWrapper(ModelState):
                 prediction = forward_eager(model, **input_dict, request=request)
             if spin is not None:
                 prediction["spin"] = spin
+            if "ele_entropy" in prediction:
+                prediction["fparam"] = fparam
             loss, metrics = objective(cur_lr, atype.shape[-1], prediction, label)
         # Only the loss participates in DDP's traversal of the backward graph.
         metrics = {

@@ -19,6 +19,7 @@ from deepmd.dpmodel.fitting.invar_fitting import (
 from deepmd.dpmodel.model.ener_model import (
     EnergyOutput,
 )
+from deepmd.dpmodel.neighbor.neighbor_list import NeighborList
 
 from .dp_model import (
     RaggedModel,
@@ -459,3 +460,120 @@ class EnergyModel(EnergyModelCommon):
     """Differentiate the sum of fitted atomic energies."""
 
     fitting_type = InvarFitting
+    electronic_temperature = False
+
+    def enable_electronic_temperature(self) -> None:
+        """Use the sole frame parameter as the electronic temperature in K."""
+        if self.get_dim_fparam() != 1 or not self.do_grad_r("energy"):
+            raise ValueError("Electronic temperature requires one frame parameter.")
+        self.electronic_temperature = True
+
+    def serialize(self) -> dict:
+        data = super().serialize()
+        if self.electronic_temperature:
+            data["electronic_temperature"] = True
+        return data
+
+    @classmethod
+    def deserialize(cls, data: dict) -> "EnergyModel":
+        data = data.copy()
+        enabled = data.pop("electronic_temperature", False)
+        model = super().deserialize(data)
+        if enabled:
+            model.enable_electronic_temperature()
+        return model
+
+    def _temperature_input(
+        self, fparam: torch.Tensor | None, nframes: int
+    ) -> torch.Tensor | None:
+        if not self.electronic_temperature:
+            return fparam
+        if (
+            fparam is None
+            or fparam.shape != (nframes, 1)
+            or not fparam.is_floating_point()
+        ):
+            raise ValueError(
+                "Expected floating-point fparam of shape (nframes, 1) in K."
+            )
+        if not fparam.requires_grad:
+            return fparam.detach().requires_grad_(True)
+        return fparam
+
+    def _with_entropy(
+        self,
+        result: dict[str, torch.Tensor],
+        fparam: torch.Tensor | None,
+        key: str = "energy",
+    ) -> dict[str, torch.Tensor]:
+        """Differentiate frame free energies at fixed coordinates and cell."""
+        if self.electronic_temperature:
+            assert fparam is not None
+            energy = result[key]
+            # Frames are independent. Keep the graph for mixed derivatives
+            # during fitting and for heat capacities from dS/dT in eager mode.
+            (grad,) = torch.autograd.grad(energy.sum(), fparam, create_graph=True)
+            entropy = -grad.reshape_as(energy)
+            result["ele_entropy"] = entropy
+            result["internal_energy"] = energy + fparam.reshape_as(energy) * entropy
+        return result
+
+    def forward(
+        self,
+        coord: torch.Tensor,
+        atype: torch.Tensor,
+        box: torch.Tensor | None = None,
+        fparam: torch.Tensor | None = None,
+        aparam: torch.Tensor | None = None,
+        do_atomic_virial: bool = False,
+        charge_spin: torch.Tensor | None = None,
+        neighbor_list: NeighborList | None = None,
+        *,
+        request: frozenset[str] | None = None,
+    ) -> dict[str, torch.Tensor]:
+        fparam = self._temperature_input(fparam, atype.shape[0])
+        if self.electronic_temperature and request is not None:
+            request = request | {"energy"}
+        result = super().forward(
+            coord,
+            atype,
+            box,
+            fparam,
+            aparam,
+            do_atomic_virial,
+            charge_spin,
+            neighbor_list,
+            request=request,
+        )
+        return self._with_entropy(result, fparam)
+
+    def forward_ragged(
+        self,
+        coord: torch.Tensor,
+        atype: torch.Tensor,
+        n_node: torch.Tensor,
+        box: torch.Tensor | None = None,
+        fparam: torch.Tensor | None = None,
+        aparam: torch.Tensor | None = None,
+        do_atomic_virial: bool = False,
+        charge_spin: torch.Tensor | None = None,
+        spin: torch.Tensor | None = None,
+        *,
+        request: frozenset[str] | None = None,
+    ) -> dict[str, torch.Tensor]:
+        fparam = self._temperature_input(fparam, n_node.shape[0])
+        if self.electronic_temperature and request is not None:
+            request = request | {"energy"}
+        result = super().forward_ragged(
+            coord,
+            atype,
+            n_node,
+            box,
+            fparam,
+            aparam,
+            do_atomic_virial,
+            charge_spin,
+            spin,
+            request=request,
+        )
+        return self._with_entropy(result, fparam)

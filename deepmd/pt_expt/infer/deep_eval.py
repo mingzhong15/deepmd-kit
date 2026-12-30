@@ -330,6 +330,7 @@ class DeepEval(GraphEvaluator):
         """Only live energy models with coordinate gradients can differentiate forces."""
         return (
             self.eager
+            and not self.thermo_outputs
             and self.model_type is DeepPot
             and self._model.do_grad_r("energy")
         )
@@ -421,6 +422,8 @@ class DeepEval(GraphEvaluator):
             self._batch_inputs(coords, cells, atom_types, fparam, aparam)
         )
         request_defs = self._get_request_defs(atomic)
+        if self.thermo_outputs:
+            request_defs = [*request_defs, *self.thermo_outputs.values()]
         graph = self.metadata.get("lower_input_kind") in ("graph", CANONICAL_LOWER_KIND)
         if hessian:
             if not self.get_supports_hessian():
@@ -576,6 +579,8 @@ class DeepEval(GraphEvaluator):
         )
         if virial is not None:
             result["energy_derv_c_redu"] = virial
+        for key in self.thermo_outputs:
+            result[key] = raw[key]
         return self._collect_outputs(result, request_defs, None, nframes, natoms)
 
     def get_model_def_script(self) -> dict:

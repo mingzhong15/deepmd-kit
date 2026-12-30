@@ -49,6 +49,30 @@ class DeepPot(DeepEval):
     where `e`, `f` and `v` are predicted energy, force and virial of the system, respectively.
     """
 
+    @property
+    def has_electronic_entropy(self) -> bool:
+        """Whether the loaded model exposes electronic entropy and internal energy."""
+        return bool(getattr(self.deep_eval, "thermo_outputs", None))
+
+    def eval_full(
+        self,
+        coords: np.ndarray,
+        cells: np.ndarray | None,
+        atom_types: list[int] | np.ndarray,
+        atomic: bool = False,
+        fparam: np.ndarray | None = None,
+        aparam: np.ndarray | None = None,
+        mixed_type: bool = False,
+        **kwargs: Any,
+    ) -> dict[str, np.ndarray]:
+        """Evaluate named outputs, including frame entropy and internal energy when available."""
+        coords, cells, atom_types, fparam, aparam, _, _ = self._standard_input(
+            coords, cells, atom_types, fparam, aparam, mixed_type
+        )
+        return self.deep_eval.eval(
+            coords, cells, atom_types, atomic, fparam=fparam, aparam=aparam, **kwargs
+        )
+
     @staticmethod
     def _energy_output_def(
         *, magnetic: bool = False, hessian: bool = False
