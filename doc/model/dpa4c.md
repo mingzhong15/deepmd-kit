@@ -239,7 +239,7 @@ error with a factor of $T_e$. Both schedules use the energy loss's
 learning-rate interpolation. Frames without entropy labels contribute
 only to the other active terms.
 
-Use a live training checkpoint for inference. The standard `eval()`
+Use a training checkpoint (`.pt`) or a frozen model (`.pte` or `.pt2`). The standard `eval()`
 tuple is unchanged. For inputs `coords`, `cells`, `atom_types` and a
 temperature array `te` of shape `(nframes, 1)`:
 
@@ -251,10 +251,30 @@ out = dp.eval_full(coords, cells, atom_types, fparam=te)
 free_energy = out["energy_redu"].reshape(-1, 1)
 entropy = out["ele_entropy"]
 internal_energy = out["internal_energy"]
+heat_capacity = out["ele_heat_capacity"]
 ```
 
-This option requires eager execution. Compiled training, frozen export,
-coordinate Hessians, spin and analytical bridging are unsupported.
+In evaluation mode the second temperature derivative gives the electronic
+heat capacity $C_e=T_e(\partial S_e/\partial T_e)$ in eV/K for each frame.
+Both derivatives are taken at fixed positions and cell. Freeze the trained
+model for [LAMMPS](../third-party/lammps-command.md#compute-deepmdthermo)
+with the following commands. The first writes the ordinary archive and
+the second builds a tabulated archive directly from the same checkpoint.
+
+```bash
+dp --pt-expt freeze -c model.ckpt.pt -o thermal.pt2
+dp --pt-expt freeze -c model.ckpt.pt -o thermal_compressed.pt2 --compress
+```
+
+For thermal DPA4C, compression replaces the distance-dependent radial
+network with quintic interpolation. It works in single and double precision.
+DeepPot-SE uses its embedding tables and needs the usual minimum neighbor
+distance in the checkpoint or the training input supplied to
+`dp --pt-expt compress`. In both cases the fitted temperature dependence
+remains dynamic. Tabulation can increase the archive size.
+
+Training uses eager execution. Coordinate Hessians, spin and analytical
+bridging are unsupported for electronic-temperature models.
 
 ### Mixed precision
 
@@ -412,7 +432,9 @@ DPA4C checkpoints and exports a single-process `.pt2`. If compression is not
 supported, ASE warns and retains the ordinary freeze path. See the
 [ASE interface](../third-party/ase.md).
 
-Compression requires:
+For [electronic-temperature models](#electronic-temperature-and-entropy),
+the radial interpolation path above applies. The fused DPA4C operator
+described in the rest of this section requires the following settings.
 
 - the PyTorch Exportable backend;
 - `precision: "float32"`;

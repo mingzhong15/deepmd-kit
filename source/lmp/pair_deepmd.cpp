@@ -6,6 +6,7 @@
 #include "atom.h"
 #include "domain.h"
 #include "error.h"
+#include "update.h"
 
 using namespace LAMMPS_NS;
 
@@ -72,8 +73,47 @@ void PairDeepMD::compute(int eflag, int vflag) {
       frame.update(*primary, ensemble, global_atoms, model_deviation);
   const auto out = frame.compute(this, *primary, ensemble, model_deviation, age,
                                  fparam, atomic, charge_spin);
+  capture_thermo();
   frame.tally(this, out, eflag, vflag, scale[1][1], ener_unit_cvt_factor,
               force_unit_cvt_factor);
+}
+
+// Take a snapshot before a diagnostic evaluation can replace the pair result.
+void PairDeepMD::capture_thermo() {
+  if (!thermo_requested) {
+    return;
+  }
+  thermo_step = update->ntimestep;
+  thermo_reduced = false;
+  std::fill_n(thermo, 5, 0.0);
+  if (!atom->nlocal) {
+    return;
+  }
+  try {
+    if (primary->electronic_thermo(thermo)) {
+      for (int i = 0; i < 4; ++i) {
+        thermo[i] *= scale[1][1] * ener_unit_cvt_factor;
+      }
+      thermo[4] = 1.0;
+    }
+  } catch (deepmd_compat::deepmd_exception& e) {
+    error->one(FLERR, e.what());
+  }
+}
+
+double PairDeepMD::thermo_value(int field) {
+  if (thermo_step != update->ntimestep) {
+    error->all(FLERR, "deepmd/thermo requires pair evaluation on this step");
+  }
+  if (!thermo_reduced) {
+    MPI_Allreduce(MPI_IN_PLACE, thermo, 5, MPI_DOUBLE, MPI_SUM, world);
+    thermo_reduced = true;
+    if (thermo[4] == 0.0) {
+      error->all(FLERR,
+                 "deepmd/thermo requires an electronic-temperature model");
+    }
+  }
+  return thermo[field];
 }
 
 void PairDeepMD::init_style() {

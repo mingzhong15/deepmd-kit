@@ -45,7 +45,9 @@ namespace deepmd {
  * @brief PyTorch Exportable (AOTInductor .pt2) implementation for Deep
  *Potential.
  **/
-class DeepPotPTExpt : public DeepPotBackend, public ModelCitations {
+class DeepPotPTExpt : public DeepPotBackend,
+                      public ModelCitations,
+                      public ElectronicThermo {
  public:
   /**
    * @brief DP constructor without initialization.
@@ -168,6 +170,7 @@ class DeepPotPTExpt : public DeepPotBackend, public ModelCitations {
   bool requires_global_natoms() const override;
   void set_global_natoms(std::int64_t count) override;
   void get_type_map(std::string& type_map);
+  bool electronic_thermo(double* values) const override;
   bool is_aparam_nall() const {
     assert(inited);
     return aparam_nall;
@@ -541,6 +544,9 @@ class DeepPotPTExpt : public DeepPotBackend, public ModelCitations {
   // keeps its graph across calls, and the replacement of the constants. The
   // mutex is recursive because a replayed evaluation enters the runner again.
   mutable std::recursive_mutex evaluation_mutex_;
+  torch::Tensor thermo_;
+  void cache_thermo(const std::map<std::string, torch::Tensor>& outputs,
+                    bool graph);
   // Optional AOTInductor artifact for multi-rank message-passing inference,
   // loaded only when the .pt2 metadata declares ``has_comm_artifact``. It is
   // required when ghost features must be exchanged across ranks inside the

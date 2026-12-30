@@ -18,7 +18,16 @@ class PairDeepMD : public PairModelHost<deepmd_compat::DeepPot> {
   void compute(int, int) override;
   double eval_energy_with_fparam(const std::vector<double>& fparam_override);
 
+  void request_thermo() { thermo_requested = true; }
+  double thermo_value(int field);
+
  protected:
+  void capture_thermo();
+  bool thermo_requested = false;
+  bool thermo_reduced = false;
+  bigint thermo_step = -1;
+  double thermo[5] = {};  // A, S_e, U, C_e, number of contributing ranks
+
   // Assemble the send/recv swap metadata (a comm-only neighbor list; its
   // geometry fields are unused) for the device-resident message-passing path,
   // where ghost features are exchanged across ranks inside the forward pass.

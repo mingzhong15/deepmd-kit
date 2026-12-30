@@ -361,6 +361,7 @@ const double* PairDeepMDKokkos<DeviceType>::model_node_positions() {
 template <class DeviceType>
 void PairDeepMDKokkos<DeviceType>::compute(int eflag, int vflag) {
   this->compute_device(*this, *this->primary, eflag, vflag);
+  this->capture_thermo();
 }
 
 template <class DeviceType>

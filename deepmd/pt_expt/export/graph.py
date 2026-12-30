@@ -84,7 +84,12 @@ def trace_graph(
             molecular=molecular,
             preserve_holes=inputs.preserve_holes,
         )
-        return graph.evaluate(
+        thermal = getattr(model, "electronic_temperature", False)
+        if thermal:
+            graph = graph._replace(
+                fparam=model._temperature_input(graph.fparam, graph.n_node.shape[0])
+            )
+        result = graph.evaluate(
             model,
             topologies,
             destination_sorted=True,
@@ -95,6 +100,10 @@ def trace_graph(
             # selected endpoints and force accumulation use single precision.
             input_precision=torch.float64 if limit is not None or molecular else None,
         )
+
+        if thermal:
+            return model._with_entropy(result, graph.fparam)
+        return result
 
     return make_fx(lower, tracing_mode="symbolic", _allow_non_fake_inputs=True)(
         *inputs.args

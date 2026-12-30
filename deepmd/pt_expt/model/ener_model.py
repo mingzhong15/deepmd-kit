@@ -472,15 +472,26 @@ class EnergyModel(EnergyModelCommon):
         data = super().serialize()
         if self.electronic_temperature:
             data["electronic_temperature"] = True
+            if hasattr(self, "thermal_radial_stride"):
+                data["thermal_radial_stride"] = self.thermal_radial_stride
         return data
 
     @classmethod
     def deserialize(cls, data: dict) -> "EnergyModel":
         data = data.copy()
         enabled = data.pop("electronic_temperature", False)
+        stride = data.pop("thermal_radial_stride", None)
         model = super().deserialize(data)
         if enabled:
             model.enable_electronic_temperature()
+            descriptor = model.atomic_model.descriptor
+            if stride is not None:
+                from deepmd.pt_expt.export.thermal_radial import ThermalRadialTable
+
+                model.thermal_radial_stride = stride
+                descriptor.thermal_radial_table = ThermalRadialTable(descriptor, stride)
+            elif getattr(descriptor, "compress", False):
+                descriptor.portable_tables = True
         return model
 
     def _temperature_input(
@@ -515,7 +526,15 @@ class EnergyModel(EnergyModelCommon):
             (grad,) = torch.autograd.grad(energy.sum(), fparam, create_graph=True)
             entropy = -grad.reshape_as(energy)
             result["ele_entropy"] = entropy
-            result["internal_energy"] = energy + fparam.reshape_as(energy) * entropy
+            temperature = fparam.reshape_as(energy)
+            result["internal_energy"] = energy + temperature * entropy
+            if not self.training:
+                # Keep one temperature axis per frame. The zero term also
+                # covers a fitting that is exactly linear in temperature.
+                (slope,) = torch.autograd.grad(
+                    (entropy + 0.0 * temperature).sum(), fparam, retain_graph=True
+                )
+                result["ele_heat_capacity"] = temperature * slope.reshape_as(energy)
         return result
 
     def forward(

@@ -1016,7 +1016,10 @@ class TorchModel(Model):
         ) -> dict[str, torch.Tensor]:
             extended_coord = extended_coord.detach().requires_grad_(True)
             nlist = _pad_nlist_for_export(nlist)
-            return model.forward_common_lower(
+            thermal = getattr(model, "electronic_temperature", False)
+            if thermal:
+                fparam = model._temperature_input(fparam, extended_atype.shape[0])
+            result = model.forward_common_lower(
                 extended_coord,
                 extended_atype,
                 nlist,
@@ -1026,6 +1029,9 @@ class TorchModel(Model):
                 charge_spin=charge_spin,
                 do_atomic_virial=do_atomic_virial,
             )
+            if thermal:
+                return model._with_entropy(result, fparam, "energy_redu")
+            return result
 
         # Force `_format_nlist`'s sort branch into the compiled graph so the
         # exported model tolerates oversized nlists at runtime (LAMMPS builds

@@ -80,6 +80,7 @@ class TestElectronicDPA4C(unittest.TestCase):
         pred = self.model(self.coord, self.atype, fparam=te)
         se = pred["ele_entropy"]
         ce = te * torch.autograd.grad(se.sum(), te)[0]
+        torch.testing.assert_close(pred["ele_heat_capacity"], ce)
         step = 0.5
         plus = self.model(self.coord, self.atype, fparam=self.te + step)
         minus = self.model(self.coord, self.atype, fparam=self.te - step)
@@ -176,6 +177,74 @@ class TestElectronicDPA4C(unittest.TestCase):
         for key in ("energy", "ele_entropy", "internal_energy"):
             torch.testing.assert_close(out[key], ref[key])
 
+    def test_freeze_and_compress(self) -> None:
+        """Trace both derivatives, then evaluate at temperatures absent from tracing."""
+        from deepmd.pt_expt.export.checkpoint import export_checkpoint
+        from deepmd.pt_expt.export.compress import compress_file
+        from deepmd.pt_expt.export.serialization import serialize_from_file
+
+        ref = self.model.eval()(self.coord, self.atype, fparam=self.te)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            checkpoint = str(work / "model.ckpt.pt")
+            self.model.min_nbor_dist = 1.7
+            state = ModelState(self.model, self.config).state_dict()
+            torch.save({"model": state}, checkpoint)
+            frozen = str(work / "frozen.pte")
+            compressed = str(work / "compressed.pte")
+            export_checkpoint(
+                checkpoint,
+                frozen,
+                head=None,
+                lower_kind="auto",
+                with_comm=False,
+                compress=False,
+            )
+            compress_file(
+                input_file=frozen,
+                output=compressed,
+                stride=0.01,
+                extrapolate=5,
+                check_frequency=-1,
+                training_script=None,
+                recompute_min_nbor_dist=False,
+            )
+            record = serialize_from_file(compressed)
+            self.assertFalse(record.get("auxiliary_tables", False))
+            if self.config["descriptor"]["type"] == "dpa4c":
+                self.assertEqual(record["model"]["thermal_radial_stride"], 0.01)
+            else:
+                self.assertIn("compress", record["model"]["descriptor"])
+            for path in (frozen, compressed):
+                dp = DeepPot(path, auto_batch_size=False)
+                self.assertTrue(dp.has_electronic_entropy)
+                full = dp.eval_full(
+                    self.coord.cpu().numpy(),
+                    None,
+                    self.atype[0].cpu().numpy(),
+                    fparam=self.te.cpu().numpy(),
+                )
+                for name in (
+                    "energy",
+                    "force",
+                    "virial",
+                    "ele_entropy",
+                    "internal_energy",
+                    "ele_heat_capacity",
+                ):
+                    key = {
+                        "energy": "energy_redu",
+                        "force": "energy_derv_r",
+                        "virial": "energy_derv_c_redu",
+                    }.get(name, name)
+                    expected = ref[name].detach().cpu().numpy()
+                    np.testing.assert_allclose(
+                        full[key].reshape(expected.shape),
+                        expected,
+                        rtol=1e-5,
+                        atol=1e-10,
+                    )
+
     def test_train_from_npy(self) -> None:
         """Exercise data requirements, the optimizer, metrics and a real checkpoint."""
         with tempfile.TemporaryDirectory() as directory:
@@ -246,7 +315,7 @@ class TestElectronicDPA4C(unittest.TestCase):
                     ref["virial"].detach().cpu().numpy().reshape(-1, 9),
                     atol=1e-9,
                 )
-                for key in ("ele_entropy", "internal_energy"):
+                for key in ("ele_entropy", "internal_energy", "ele_heat_capacity"):
                     np.testing.assert_allclose(
                         full[key], ref[key].detach().cpu().numpy(), atol=1e-10
                     )

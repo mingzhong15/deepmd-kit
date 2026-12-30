@@ -2816,6 +2816,9 @@ int DP_DeepPotGetNumbTypesSpin(DP_DeepPot* dp);
  */
 int DP_DeepPotGetDimFParam(DP_DeepPot* dp);
 
+/// Return 1 and write the last single-frame A, S_e, U and C_e, or 0 if absent.
+int DP_DeepPotGetElectronicThermo(DP_DeepPot* dp, double values[4]);
+
 /**
  * @brief Get the dimension of atomic parameters of a DP.
  * @param[in] dp The DP to use.

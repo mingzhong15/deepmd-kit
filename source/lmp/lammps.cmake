@@ -51,6 +51,7 @@ endif()
 
 set(DEEPMD_LMP_SOURCES
     compute_deepmd_fparam_dedn.cpp
+    compute_deepmd_thermo.cpp
     compute_deeptensor_atom.cpp
     fix_dplr.cpp
     model_deviation.cpp

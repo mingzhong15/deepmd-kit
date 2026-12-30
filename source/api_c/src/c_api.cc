@@ -2748,6 +2748,15 @@ int DP_DeepPotGetNumbTypesSpin(DP_DeepPot* dp) {
   return DP_DeepBaseModelGetNumbTypesSpin(static_cast<DP_DeepBaseModel*>(dp));
 }
 
+int DP_DeepPotGetElectronicThermo(DP_DeepPot* dp, double values[4]) {
+  try {
+    return dp->dp.electronic_thermo(values);
+  } catch (const std::exception& e) {
+    dp->exception = e.what();
+    return 0;
+  }
+}
+
 int DP_DeepPotGetDimFParam(DP_DeepPot* dp) {
   return DP_DeepBaseModelGetDimFParam(static_cast<DP_DeepBaseModel*>(dp));
 }

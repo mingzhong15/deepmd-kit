@@ -44,10 +44,6 @@ def export_checkpoint(
         CheckpointPath.load(str(checkpoint)), head, require_head=True
     )
     m = selected.model.eval()
-    if getattr(m, "electronic_temperature", False):
-        raise NotImplementedError(
-            "Use the eager checkpoint for electronic temperature. Frozen export would omit entropy and internal energy."
-        )
     form = deployment_lower(m, lower_kind, prefer_graph=True)
     if not output.endswith((".pte", ".pt2")):
         suffix = ".pt2" if form == "graph" else ".pte"

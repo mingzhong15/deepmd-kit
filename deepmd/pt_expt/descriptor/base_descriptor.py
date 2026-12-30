@@ -52,7 +52,7 @@ class TabulatedSE:
         comm_dict: dict | None = None,
         charge_spin: torch.Tensor | None = None,
     ) -> Any:
-        if self.compress:
+        if self.compress and not getattr(self, "portable_tables", False):
             return self._call_compressed(coord_ext, atype_ext, nlist)
         return super().call(coord_ext, atype_ext, nlist, mapping)
 

@@ -190,6 +190,13 @@ def compress_model(
     # === Step 1. Resolve the domain required by the compression tables. ===
     form = deployment_lower(model, lower_kind, prefer_graph=True)
     model.atomic_model.check_compression_features()
+    thermal = getattr(model, "electronic_temperature", False)
+    if thermal and form == "graph":
+        # Keep the fitting and its temperature derivative live. The portable
+        # record regenerates the distance table before tracing the program.
+        record = serialize_model(model, model_def_script)
+        record["model"]["thermal_radial_stride"] = stride
+        return deserialize_to_file(output, record, lower_kind=form, with_comm=with_comm)
     # Branch on whether compression consumes the statistic: measuring it is a
     # dense all-pairs pass over the training data, so a model whose tabulation
     # domain is fixed analytically never scans.
@@ -288,9 +295,12 @@ def compress_model(
     # A table without an exportable operator belongs only in model.json.
     # Keep the original equations on the chosen input layout. Replacing a
     # graph by a bounded neighbor list can change both energies and forces.
-    trace_original = form == "nlist" or (
-        original is not None
-        and deployment_lower(model, "auto", prefer_graph=True) == "nlist"
+    trace_original = not thermal and (
+        form == "nlist"
+        or (
+            original is not None
+            and deployment_lower(model, "auto", prefer_graph=True) == "nlist"
+        )
     )
     if trace_original:
         # Feature availability follows the stored descriptor. Its lookup

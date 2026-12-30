@@ -247,9 +247,9 @@ class LoadedModel(FeatureEvaluator):
         self.thermo_outputs = (
             {
                 key: OutputVariableDef(key, [1], atomic=False)
-                for key in ("ele_entropy", "internal_energy")
+                for key in ("ele_entropy", "internal_energy", "ele_heat_capacity")
             }
-            if self.eager and getattr(self._model, "electronic_temperature", False)
+            if self.metadata.get("electronic_temperature", False)
             else {}
         )
         self._is_spin = bool(self.metadata["is_spin"])

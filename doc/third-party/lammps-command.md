@@ -298,6 +298,37 @@ The model deviation of the force and the magnetic force is written as by [pair_s
 - The `fix nve/spin` of a stock LAMMPS build does not use the magnetic force of this pair style: the fix evaluates the magnetic force itself, through the pair styles whose names begin with `spin`. With no such pair style, the fix runs silently on a single MPI rank and stops with a sectoring error on several. Spin dynamics with this pair style uses the TSPIN fixes, which LAMMPS provides in its releases after 30 Sep 2026.
 - The `dpa4spin` pair style is provided in the USER-DEEPMD package, which is compiled from the DeePMD-kit, visit the [DeePMD-kit website](https://github.com/deepmodeling/deepmd-kit) for more information.
 
+## compute `deepmd/thermo`
+
+Use a [thermal DeepPot-SE or DPA4C model](../model/dpa4c.md#electronic-temperature-and-entropy)
+frozen as a PyTorch Exportable `.pt2` archive. Both ordinary and compressed
+archives retain the temperature derivatives. Build the DeePMD-kit backend
+and LAMMPS plugin from the same version. Set `atom_modify map yes` before
+creating the simulation box for graph models.
+
+```lammps
+pair_style deepmd thermal_compressed.pt2 fparam 5000
+pair_coeff * *
+compute fa all deepmd/thermo free_energy
+compute se all deepmd/thermo ele_entropy
+compute ui all deepmd/thermo internal_energy
+compute ce all deepmd/thermo ele_heat_capacity
+thermo_style custom step pe c_fa c_se c_ui c_ce
+```
+
+The frame parameter is the electronic temperature in K. The example holds it
+at 5000 K. A scalar `fparam_from_fix` or `fparam_from_compute` source can
+supply it at each force evaluation. The four extensive scalars are the free
+energy, electronic entropy, internal energy and electronic heat capacity at
+fixed geometry. With `units metal`, their units are eV, eV/K, eV and eV/K.
+The heat capacity excludes ionic and structural contributions.
+
+The pair style reports the free energy and its coordinate derivatives.
+The computes read the same pair evaluation and share one MPI reduction.
+They require group `all` and a current force evaluation. Use
+`thermo_modify norm no` to print totals when thermodynamic normalization
+is enabled.
+
 ## compute `deepmd/fparam/dedn`
 
 The `deepmd/fparam/dedn` compute evaluates a finite-difference derivative of the model energy with respect to a chosen frame parameter source.

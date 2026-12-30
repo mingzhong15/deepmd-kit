@@ -12,6 +12,13 @@
 #include "neighbor_list.h"
 
 namespace deepmd {
+// Optional plugin interface. Existing DeepPotBackend vtables stay unchanged.
+class ElectronicThermo {
+ public:
+  virtual ~ElectronicThermo() = default;
+  virtual bool electronic_thermo(double* values) const = 0;
+};
+
 /**
  * @brief Deep Potential.
  **/
@@ -456,6 +463,12 @@ class DeepPotBackend : public DeepBaseModelBackend {
  **/
 class DeepPot : public DeepBaseModel {
  public:
+  /// Read A, S_e, U and C_e (eV or eV/K) from the last single-frame call.
+  bool electronic_thermo(double* values) const {
+    const auto* provider = dynamic_cast<const ElectronicThermo*>(dp.get());
+    return provider && provider->electronic_thermo(values);
+  }
+
   /**
    * @brief DP constructor without initialization.
    **/

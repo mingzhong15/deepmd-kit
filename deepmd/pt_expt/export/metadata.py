@@ -55,6 +55,8 @@ def collect_common_graph_metadata(
     """Bind the physical model interface to a live or exported lower."""
     model = graph_model(model)
     meta = model_constants(model)
+    if getattr(model, "electronic_temperature", False):
+        meta["electronic_temperature"] = True
     meta["output_kind"] = model_output_kind(model)
     meta["ntypes"] = len(meta["type_map"])
     meta["full_neighbor_list"] = model.atomic_model.requires_full_neighbor_list()

@@ -223,6 +223,10 @@ void DeepPotPTExpt::compute(ENERGYVTYPE& ener,
                             const std::vector<VALUETYPE>& aparam,
                             const std::vector<double>& charge_spin,
                             const bool atomic) {
+  {
+    const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+    thermo_.reset();
+  }
   ptexpt::check_atomic_virial(atomic, do_atomic_virial);
   check_call_charge_spin(charge_spin, 1, settable_chgspin, dchgspin > 0,
                          default_chg_spin_, chg_spin_table_ranges_);
@@ -368,6 +372,9 @@ void DeepPotPTExpt::compute(ENERGYVTYPE& ener,
 
   std::map<std::string, torch::Tensor> output_map;
   extract_outputs(output_map, output_keys, values);
+  if (!frame.phantoms) {
+    cache_thermo(output_map, graph);
+  }
   const ptexpt::FrameOutputs outputs{output_map, nloc, graph, multi_rank};
   outputs.copy({frame.original, atype.size(), frame.phantoms, false}, ener,
                force, virial, atom_energy, atom_virial, atomic);
@@ -419,12 +426,18 @@ void DeepPotPTExpt::compute(ENERGYVTYPE& ener,
                             const std::vector<VALUETYPE>& aparam,
                             const std::vector<double>& charge_spin,
                             const bool atomic) {
+  {
+    const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+    thermo_.reset();
+  }
   ptexpt::check_atomic_virial(atomic, do_atomic_virial);
   const int nframes = ptexpt::frame_count(coord, atype.size());
   if (nframes > 1) {
     // Multi-frame: loop over frames and concatenate
     compute_nframes(ener, force, virial, atom_energy, atom_virial, nframes,
                     coord, atype, box, fparam, aparam, charge_spin, atomic);
+    const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+    thermo_.reset();
     return;
   }
   // A single-frame call names at most one charge state, and only one this
@@ -493,6 +506,7 @@ void DeepPotPTExpt::compute(ENERGYVTYPE& ener,
 
   std::map<std::string, torch::Tensor> output_map;
   extract_outputs(output_map, output_keys, values);
+  cache_thermo(output_map, graph);
   const ptexpt::FrameOutputs outputs{output_map, nloc, graph};
   outputs.copy({frame.mapping, atype.size(), 0, true}, ener, force, virial,
                atom_energy, atom_virial, atomic);
@@ -550,6 +564,31 @@ template void DeepPotPTExpt::compute<float, std::vector<ENERGYTYPE>>(
     const std::vector<float>& aparam,
     const std::vector<double>& charge_spin,
     const bool atomic);
+
+// Keep the three scalars on the evaluation device until a consumer asks.
+void DeepPotPTExpt::cache_thermo(
+    const std::map<std::string, torch::Tensor>& outputs, bool graph) {
+  const auto entropy = outputs.find("ele_entropy");
+  if (entropy == outputs.end()) {
+    return;
+  }
+  auto values = torch::stack(
+      {outputs.at(graph ? "energy" : "energy_redu").reshape({}),
+       entropy->second.reshape({}), outputs.at("internal_energy").reshape({}),
+       outputs.at("ele_heat_capacity").reshape({})});
+  const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+  thermo_ = std::move(values);
+}
+
+bool DeepPotPTExpt::electronic_thermo(double* values) const {
+  const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+  if (!thermo_.defined()) {
+    return false;
+  }
+  const auto host = thermo_.to(torch::kCPU, torch::kDouble);
+  std::copy_n(host.data_ptr<double>(), 4, values);
+  return true;
+}
 
 void DeepPotPTExpt::get_type_map(std::string& type_map_str) {
   type_map_str.clear();
@@ -832,6 +871,10 @@ void DeepPotPTExpt::compute_edges_gpu_impl(double* d_atom_energy,
         "compute_edges_gpu cannot serve a compact canonical artifact; use "
         "compute_canonical_graph_gpu.");
   }
+  {
+    const std::lock_guard<std::recursive_mutex> lock(evaluation_mutex_);
+    thermo_.reset();
+  }
   if (!lower_input_is_graph_) {
     throw deepmd_exception(
         "compute_edges_gpu requires a graph-input .pt2 model.");
@@ -978,6 +1021,9 @@ void DeepPotPTExpt::compute_edges_gpu_impl(double* d_atom_energy,
             graph_pack, fparam_tensor,
             extend_graph_aparam(aparam_tensor, nnode, nloc, daparam),
             charge_spin_tensor, coord_t, {}, comm.tensors));
+    if (nloc > 0) {
+      cache_thermo(out, true);
+    }
     const auto ae = out.at("atom_energy").reshape({nnode}).slice(0, 0, nloc);
     const auto force_t = out.at("force").reshape({nnode, 3});
     const auto av = out.at("atom_virial").reshape({nnode, 9});

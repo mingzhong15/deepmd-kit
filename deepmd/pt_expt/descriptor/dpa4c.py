@@ -422,6 +422,17 @@ class DescrptDPA4C(DescrptDPA4CDP):
 
     # === Compressed-inference artifacts ===
 
+    def _radial_profiles(
+        self, distance: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        table = getattr(self, "thermal_radial_table", None)
+        if table is None:
+            return super()._radial_profiles(distance)
+        profiles = table(distance)
+        if self.radial_mode_head is None:
+            return profiles, None
+        return profiles[:, : self.channels], profiles[:, self.channels :]
+
     @classmethod
     def deserialize(cls, data: dict) -> "DescrptDPA4C":
         """Deserialize DPA4C and restore trainable PyTorch parameters.

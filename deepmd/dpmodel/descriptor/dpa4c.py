@@ -1193,6 +1193,13 @@ class DescrptDPA4C(NativeOP, BaseDescriptor):
             self.gather_rows(base_shift, pair_index),
         )
 
+    def _radial_profiles(self, distance: Array) -> tuple[Array, Array | None]:
+        """Evaluate the distance-only profiles before type conditioning."""
+        hidden = self.radial_embedding.call_hidden(self.radial_basis.call(distance))
+        radial = self.radial_embedding.call_output(hidden)
+        modes = None if self.radial_mode_head is None else self.radial_mode_head(hidden)
+        return radial, modes
+
     def build_edge_features(
         self,
         graph: Any,
@@ -1290,9 +1297,7 @@ class DescrptDPA4C(NativeOP, BaseDescriptor):
             distance = self.contact_clamp.call(distance, center_type, neighbor_type)
         envelope = self.evaluate_cutoff_envelope(distance)
         envelope = envelope * mask
-        radial_basis = self.radial_basis.call(distance)
-        radial_hidden = self.radial_embedding.call_hidden(radial_basis)
-        radial = self.radial_embedding.call_output(radial_hidden)
+        radial, modes = self._radial_profiles(distance)
         pair_index = center_type * (self.ntypes + 1) + neighbor_type
         scale, shift, mixing, spin_scale, spin_shift = self.build_pair_conditioning(
             pair_latent,
@@ -1309,7 +1314,7 @@ class DescrptDPA4C(NativeOP, BaseDescriptor):
         # memory bandwidth, whereas the reduction is a plain streaming pass.
         # Expanding the ordered table per edge dominates the cost either way.
         if mixing is not None:
-            modes = self.radial_mode_head(radial_hidden)  # (E, R)
+            assert modes is not None
             amplitude = amplitude + xp.sum(mixing * modes[:, None, :], axis=-1)
 
         # === Step 5. Build the spin payload on the same radial evaluation ===

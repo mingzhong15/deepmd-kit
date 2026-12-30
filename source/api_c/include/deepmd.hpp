@@ -1324,6 +1324,12 @@ class DeepBaseModel {
  **/
 class DeepPot : public DeepBaseModel {
  public:
+  bool electronic_thermo(double* values) const {
+    const bool result = DP_DeepPotGetElectronicThermo(dp, values);
+    DP_CHECK_OK(DP_DeepPotCheckOK, dp);
+    return result;
+  }
+
   /**
    * @brief DP constructor without initialization.
    **/
